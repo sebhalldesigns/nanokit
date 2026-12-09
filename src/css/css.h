@@ -57,6 +57,7 @@ typedef enum
     NK_PROP_FONT_SIZE, NK_PROP_FONT_WEIGHT, NK_PROP_LINE_HEIGHT, NK_PROP_TEXT_ALIGN,
     NK_PROP_APP_REGION,  /* drag | no-drag: window dragging area (inherited) */
     NK_PROP_NK_ICON,     /* -nk-icon: built-in crisp glyph drawn in `color` (not inherited) */
+    NK_PROP_OVERFLOW_X, NK_PROP_OVERFLOW_Y,  /* override `overflow` per axis when set */
     NK_PROP_COUNT
 } nk_prop_t;
 
@@ -79,7 +80,7 @@ typedef enum
     NK_KW_FLEX_START, NK_KW_FLEX_END, NK_KW_CENTER,
     NK_KW_SPACE_BETWEEN, NK_KW_SPACE_AROUND, NK_KW_SPACE_EVENLY,
     NK_KW_STRETCH, NK_KW_BASELINE,
-    NK_KW_VISIBLE, NK_KW_HIDDEN,
+    NK_KW_VISIBLE, NK_KW_HIDDEN, NK_KW_SCROLL,
     NK_KW_NORMAL, NK_KW_BOLD,
     NK_KW_LEFT, NK_KW_RIGHT, NK_KW_TEXT_CENTER,
     NK_KW_DRAG, NK_KW_NO_DRAG,

@@ -413,12 +413,22 @@ static bool pool_decode(nk_dom_t *dom, const char *s, size_t begin, size_t end, 
 static bool node_new(nk_dom_t *dom, nk_tag_t tag, nk_node_t parent, uint32_t attr_first,
                      uint32_t attr_count, nk_node_t *out)
 {
-    if (dom->node_count >= NK_DOM_MAX_NODES)
+    nk_node_t idx;
+    if (dom->free_head != NK_NODE_NONE)
+    {
+        /* Recycle a slot freed by nk_dom_gc. */
+        idx = dom->free_head;
+        dom->free_head = dom->nodes[idx].next_sibling;
+        dom->free_count--;
+    }
+    else if (dom->node_count < NK_DOM_MAX_NODES)
+    {
+        idx = dom->node_count++;
+    }
+    else
     {
         return false;
     }
-    nk_node_t idx = dom->node_count++;
-
     nk_dnode_t *n = &dom->nodes[idx];
     n->tag = tag;
     n->parent = parent;
@@ -429,7 +439,11 @@ static bool node_new(nk_dom_t *dom, nk_tag_t tag, nk_node_t parent, uint32_t att
     n->text.len = 0;
     n->attr_first = attr_first;
     n->attr_count = attr_count;
-
+    *out = idx;
+    if (parent == NK_NODE_NONE)
+    {
+        return true;
+    }
     nk_dnode_t *p = &dom->nodes[parent];
     if (p->last_child == NK_NODE_NONE)
     {
@@ -440,8 +454,6 @@ static bool node_new(nk_dom_t *dom, nk_tag_t tag, nk_node_t parent, uint32_t att
         dom->nodes[p->last_child].next_sibling = idx;
     }
     p->last_child = idx;
-
-    *out = idx;
     return true;
 }
 
@@ -789,6 +801,8 @@ void nk_dom_init(nk_dom_t *dom)
     root->attr_count = 0;
 
     dom->node_count = 1;
+    dom->free_head = NK_NODE_NONE;
+    dom->free_count = 0;
     dom->attr_count = 0;
     /* Offset 0 holds an empty string so {0,0} is a valid, empty nk_str_t. */
     dom->pool[0] = '\0';
@@ -861,7 +875,12 @@ bool nk_dom_has_class(const nk_dom_t *dom, nk_node_t node, const char *cls)
 
 bool nk_html_parse(nk_dom_t *dom, const char *src, size_t len)
 {
-    if (!dom)
+    return nk_html_parse_into(dom, 0, src, len);
+}
+
+bool nk_html_parse_into(nk_dom_t *dom, nk_node_t parent, const char *src, size_t len)
+{
+    if (!dom || parent >= dom->node_count)
     {
         return false;
     }
@@ -876,7 +895,7 @@ bool nk_html_parse(nk_dom_t *dom, const char *src, size_t len)
     ps.len = len;
     ps.pos = 0;
     ps.depth = 1;
-    ps.open[0].node = 0;
+    ps.open[0].node = parent;
     ps.open[0].name_off = 0;
     ps.open[0].name_len = 0;
 
@@ -919,7 +938,7 @@ static bool pool_store(nk_dom_t *dom, nk_str_t *slot, const char *s, size_t n)
     if (slot->off != 0 && n <= slot->len)
     {
         memcpy(dom->pool + slot->off, s, n);
-        dom->pool[slot->off + n] = ' ';
+        dom->pool[slot->off + n] = '\0';
         slot->len = (uint32_t)n;
         return true;
     }
@@ -931,7 +950,7 @@ static bool pool_store(nk_dom_t *dom, nk_str_t *slot, const char *s, size_t n)
     slot->len = (uint32_t)n;
     memcpy(dom->pool + dom->pool_used, s, n);
     dom->pool_used += (uint32_t)n;
-    dom->pool[dom->pool_used++] = ' ';
+    dom->pool[dom->pool_used++] = '\0';
     return true;
 }
 
@@ -965,20 +984,12 @@ bool nk_dom_set_text(nk_dom_t *dom, nk_node_t el, const char *utf8)
         {
             return false;
         }
-        for (; c != NK_NODE_NONE; c = dom->nodes[c].next_sibling)
-        {
-            dom->nodes[c].parent = NK_NODE_NONE;    /* detached: lets callers skip it */
-        }
-        n->first_child = n->last_child = NK_NODE_NONE;
+        nk_dom_clear(dom, el);
         node_new(dom, NK_TAG_TEXT, el, dom->attr_count, 0, &t);
         dom->nodes[t].text = slot;
         return true;
     }
-    for (; c != NK_NODE_NONE; c = dom->nodes[c].next_sibling)
-    {
-        dom->nodes[c].parent = NK_NODE_NONE;
-    }
-    n->first_child = n->last_child = NK_NODE_NONE;
+    nk_dom_clear(dom, el);
     return true;
 }
 
@@ -1040,4 +1051,258 @@ bool nk_dom_set_attr(nk_dom_t *dom, nk_node_t el, const char *name, const char *
     dom->attr_count++;
     n->attr_count++;
     return true;
+}
+
+/* ---- Tree editing for the JS bridge (createElement/appendChild/innerHTML...). Nodes never
+   move in memory: an edit relinks indices. Detached nodes stay allocated until nk_dom_gc
+   finds them unreachable and unpinned. ---- */
+
+nk_tag_t nk_dom_tag_for_name(const char *name)
+{
+    nk_tag_t tag = NK_TAG_UNKNOWN;
+    dom_kind_t kind = classify(name, strlen(name), &tag);
+    return (kind == KIND_NODE || kind == KIND_STYLE || kind == KIND_VOID_NODE) ? tag : NK_TAG_UNKNOWN;
+}
+
+bool nk_dom_create(nk_dom_t *dom, nk_tag_t tag, nk_node_t *out)
+{
+    return dom && node_new(dom, tag, NK_NODE_NONE, dom->attr_count, 0, out);
+}
+
+void nk_dom_detach(nk_dom_t *dom, nk_node_t child)
+{
+    if (!dom || child == 0 || child >= dom->node_count)
+    {
+        return;
+    }
+    nk_dnode_t *c = &dom->nodes[child];
+    nk_node_t parent = c->parent;
+    if (parent == NK_NODE_NONE)
+    {
+        c->next_sibling = NK_NODE_NONE;
+        return;
+    }
+    nk_dnode_t *p = &dom->nodes[parent];
+    nk_node_t prev = NK_NODE_NONE;
+    for (nk_node_t k = p->first_child; k != NK_NODE_NONE && k != child; k = dom->nodes[k].next_sibling)
+    {
+        prev = k;
+    }
+    if (prev == NK_NODE_NONE)
+    {
+        p->first_child = c->next_sibling;
+    }
+    else
+    {
+        dom->nodes[prev].next_sibling = c->next_sibling;
+    }
+    if (p->last_child == child)
+    {
+        p->last_child = prev;
+    }
+    c->parent = NK_NODE_NONE;
+    c->next_sibling = NK_NODE_NONE;
+}
+
+void nk_dom_clear(nk_dom_t *dom, nk_node_t el)
+{
+    if (!dom || el >= dom->node_count)
+    {
+        return;
+    }
+    nk_node_t c = dom->nodes[el].first_child;
+    while (c != NK_NODE_NONE)
+    {
+        nk_node_t next = dom->nodes[c].next_sibling;
+        dom->nodes[c].parent = NK_NODE_NONE;
+        dom->nodes[c].next_sibling = NK_NODE_NONE;
+        c = next;
+    }
+    dom->nodes[el].first_child = dom->nodes[el].last_child = NK_NODE_NONE;
+}
+
+bool nk_dom_contains(const nk_dom_t *dom, nk_node_t anc, nk_node_t n)
+{
+    for (; n != NK_NODE_NONE && n < dom->node_count; n = dom->nodes[n].parent)
+    {
+        if (n == anc)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool nk_dom_insert(nk_dom_t *dom, nk_node_t parent, nk_node_t child, nk_node_t ref)
+{
+    if (!dom || parent >= dom->node_count || child == 0 || child >= dom->node_count ||
+        dom->nodes[child].tag == NK_TAG_FREE || nk_dom_contains(dom, child, parent))
+    {
+        return false;
+    }
+    if (ref == child)
+    {
+        ref = dom->nodes[child].next_sibling;
+    }
+    if (ref != NK_NODE_NONE && (ref >= dom->node_count || dom->nodes[ref].parent != parent))
+    {
+        return false;
+    }
+    nk_dom_detach(dom, child);
+    nk_dnode_t *p = &dom->nodes[parent];
+    nk_dnode_t *c = &dom->nodes[child];
+    c->parent = parent;
+    if (ref == NK_NODE_NONE)
+    {
+        c->next_sibling = NK_NODE_NONE;
+        if (p->last_child == NK_NODE_NONE)
+        {
+            p->first_child = child;
+        }
+        else
+        {
+            dom->nodes[p->last_child].next_sibling = child;
+        }
+        p->last_child = child;
+        return true;
+    }
+    c->next_sibling = ref;
+    if (p->first_child == ref)
+    {
+        p->first_child = child;
+        return true;
+    }
+    for (nk_node_t k = p->first_child; k != NK_NODE_NONE; k = dom->nodes[k].next_sibling)
+    {
+        if (dom->nodes[k].next_sibling == ref)
+        {
+            dom->nodes[k].next_sibling = child;
+            break;
+        }
+    }
+    return true;
+}
+
+bool nk_dom_set_html(nk_dom_t *dom, nk_node_t el, const char *src, size_t len)
+{
+    if (!dom || el >= dom->node_count)
+    {
+        return false;
+    }
+    nk_dom_clear(dom, el);
+    return nk_html_parse_into(dom, el, src, len);
+}
+
+nk_node_t nk_dom_next(const nk_dom_t *dom, nk_node_t n, nk_node_t top)
+{
+    if (dom->nodes[n].first_child != NK_NODE_NONE)
+    {
+        return dom->nodes[n].first_child;
+    }
+    while (n != top && n != NK_NODE_NONE)
+    {
+        if (dom->nodes[n].next_sibling != NK_NODE_NONE)
+        {
+            return dom->nodes[n].next_sibling;
+        }
+        n = dom->nodes[n].parent;
+    }
+    return NK_NODE_NONE;
+}
+
+bool nk_dom_attached(const nk_dom_t *dom, nk_node_t n)
+{
+    return nk_dom_contains(dom, 0, n);
+}
+
+/* Scratch for compaction; static so the DOM keeps its no-allocation rule. */
+static uint8_t g_mark[NK_DOM_MAX_NODES];
+static char g_pool2[NK_DOM_POOL_SIZE];
+static nk_attr_t g_attrs2[NK_DOM_MAX_ATTRS];
+
+static void gc_mark_tree(const nk_dom_t *dom, nk_node_t top)
+{
+    for (nk_node_t n = top; n != NK_NODE_NONE; n = nk_dom_next(dom, n, top))
+    {
+        g_mark[n] = 1;
+    }
+}
+
+uint32_t nk_dom_gc(nk_dom_t *dom, const uint8_t *keep)
+{
+    if (!dom)
+    {
+        return 0;
+    }
+    memset(g_mark, 0, dom->node_count);
+    gc_mark_tree(dom, 0);
+    for (nk_node_t n = 1; keep && n < dom->node_count; n++)
+    {
+        if (keep[n] && !g_mark[n] && dom->nodes[n].tag != NK_TAG_FREE)
+        {
+            /* A held node keeps its whole detached tree: JS can walk to any of it. */
+            nk_node_t top = n;
+            while (dom->nodes[top].parent != NK_NODE_NONE)
+            {
+                top = dom->nodes[top].parent;
+            }
+            gc_mark_tree(dom, top);
+        }
+    }
+    uint32_t freed = 0;
+    for (nk_node_t n = 1; n < dom->node_count; n++)
+    {
+        nk_dnode_t *d = &dom->nodes[n];
+        if (g_mark[n] || d->tag == NK_TAG_FREE)
+        {
+            continue;
+        }
+        memset(d, 0, sizeof *d);
+        d->tag = NK_TAG_FREE;
+        d->parent = d->first_child = d->last_child = NK_NODE_NONE;
+        d->next_sibling = dom->free_head;
+        dom->free_head = n;
+        dom->free_count++;
+        freed++;
+    }
+
+    /* Compact strings and attributes of the live nodes. */
+    uint32_t used = 1, na = 0;
+    g_pool2[0] = '\0';
+    for (nk_node_t n = 0; n < dom->node_count; n++)
+    {
+        nk_dnode_t *d = &dom->nodes[n];
+        if (d->tag == NK_TAG_FREE)
+        {
+            continue;
+        }
+        if (d->text.off != 0)
+        {
+            memcpy(g_pool2 + used, dom->pool + d->text.off, d->text.len + 1);
+            d->text.off = used;
+            used += d->text.len + 1;
+        }
+        uint32_t first = na;
+        for (uint32_t i = 0; i < d->attr_count; i++)
+        {
+            nk_attr_t a = dom->attrs[d->attr_first + i];
+            nk_str_t *ss[2] = { &a.name, &a.value };
+            for (int k = 0; k < 2; k++)
+            {
+                if (ss[k]->off != 0)
+                {
+                    memcpy(g_pool2 + used, dom->pool + ss[k]->off, ss[k]->len + 1);
+                    ss[k]->off = used;
+                    used += ss[k]->len + 1;
+                }
+            }
+            g_attrs2[na++] = a;
+        }
+        d->attr_first = first;
+    }
+    memcpy(dom->pool, g_pool2, used);
+    dom->pool_used = used;
+    memcpy(dom->attrs, g_attrs2, na * sizeof(nk_attr_t));
+    dom->attr_count = na;
+    return freed;
 }

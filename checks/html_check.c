@@ -122,7 +122,7 @@ int main(void)
 
     /* Capacity: node overflow, nesting overflow and pool overflow return false. */
     nk_dom_init(&dom);
-    static char nodes_src[3000 * 4];
+    static char nodes_src[(NK_DOM_MAX_NODES + 1000) * 4];
     for (size_t i = 0; i < sizeof(nodes_src); i += 4)
     {
         memcpy(nodes_src + i, "<b/>", 4);

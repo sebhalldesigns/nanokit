@@ -82,6 +82,24 @@ static nk_node_t style_parent(const nk_dom_t *dom, nk_node_t n)
     return p < dom->node_count ? p : NK_NODE_NONE;
 }
 
+/* Next node in document order (preorder), or NONE after the last one. */
+static nk_node_t style_next(const nk_dom_t *dom, nk_node_t n)
+{
+    if (dom->nodes[n].first_child != NK_NODE_NONE)
+    {
+        return dom->nodes[n].first_child;
+    }
+    while (n != 0 && n != NK_NODE_NONE)
+    {
+        if (dom->nodes[n].next_sibling != NK_NODE_NONE)
+        {
+            return dom->nodes[n].next_sibling;
+        }
+        n = dom->nodes[n].parent;
+    }
+    return NK_NODE_NONE;
+}
+
 /* True when `node` is the pointer node or one of its ancestors, i.e. the
    pointer lies inside `node`. Walks up from the pointer, so it is O(depth). */
 static bool style_under_pointer(const nk_dom_t *dom, nk_node_t pointer, nk_node_t node)
@@ -335,9 +353,10 @@ void nk_style_resolve(const nk_dom_t *dom, const nk_sheet_t *sheet, uint32_t ua_
     cx.hover = hover;
     cx.active = active;
 
-    /* Parents have lower indices, so each parent is final before its
-       children read it. */
-    for (n = 0; n < dom->node_count; n++)
+    /* Preorder walk from the root, so each parent is final before its children read it.
+       Index order is not document order once JS moves or recycles nodes; detached nodes
+       are not rendered and keep stale styles. */
+    for (n = 0; n != NK_NODE_NONE; n = style_next(dom, n))
     {
         nk_style_t *st = &out[n];
         nk_node_t p = style_parent(dom, n);

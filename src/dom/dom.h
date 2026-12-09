@@ -30,8 +30,8 @@ extern "C" {
 ** MARK: CONSTANTS & MACROS
 ***************************************************************/
 
-#define NK_DOM_MAX_NODES 2048
-#define NK_DOM_MAX_ATTRS 4096
+#define NK_DOM_MAX_NODES 4096
+#define NK_DOM_MAX_ATTRS 8192
 #define NK_DOM_POOL_SIZE (256 * 1024)
 #define NK_NODE_NONE     UINT32_MAX
 
@@ -61,7 +61,8 @@ typedef enum
     NK_TAG_TEXT,    /* text = whitespace-collapsed content (entities decoded) */
     NK_TAG_UNKNOWN, /* behaves as div */
     NK_TAG_SCRIPT,  /* text = raw script source; attributes kept (src) */
-    NK_TAG_CANVAS   /* host-rendered viewport (see nk_canvas_*) */
+    NK_TAG_CANVAS,  /* host-rendered viewport (see nk_canvas_*) */
+    NK_TAG_FREE     /* recycled slot (on the free list, linked by next_sibling) */
 } nk_tag_t;
 
 typedef struct
@@ -86,7 +87,9 @@ typedef struct
 typedef struct
 {
     nk_dnode_t nodes[NK_DOM_MAX_NODES];
-    uint32_t node_count;
+    uint32_t node_count;    /* slots in use, including free-listed ones */
+    nk_node_t free_head;    /* free list of recycled slots (NK_TAG_FREE) */
+    uint32_t free_count;
     nk_attr_t attrs[NK_DOM_MAX_ATTRS];
     uint32_t attr_count;
     char pool[NK_DOM_POOL_SIZE];
@@ -118,6 +121,28 @@ bool nk_html_parse(nk_dom_t *dom, const char *src, size_t len);
    value NULL removes. Detached nodes get parent == NK_NODE_NONE. False on capacity overflow. */
 bool nk_dom_set_text(nk_dom_t *dom, nk_node_t el, const char *utf8);
 bool nk_dom_set_attr(nk_dom_t *dom, nk_node_t el, const char *name, const char *value);
+
+/* Parse a fragment and append it under `parent`. */
+bool nk_html_parse_into(nk_dom_t *dom, nk_node_t parent, const char *src, size_t len);
+
+/* Tag for an element name (createElement): known tags, else NK_TAG_UNKNOWN. */
+nk_tag_t nk_dom_tag_for_name(const char *name);
+/* New detached node (parent NONE), reusing a freed slot when there is one. */
+bool nk_dom_create(nk_dom_t *dom, nk_tag_t tag, nk_node_t *out);
+/* Move `child` under `parent` before `ref` (NK_NODE_NONE = append). False if that would make a
+   cycle, ref is not a child of parent, or child is the root / free. */
+bool nk_dom_insert(nk_dom_t *dom, nk_node_t parent, nk_node_t child, nk_node_t ref);
+void nk_dom_detach(nk_dom_t *dom, nk_node_t child);
+void nk_dom_clear(nk_dom_t *dom, nk_node_t el);                    /* detach all children */
+bool nk_dom_set_html(nk_dom_t *dom, nk_node_t el, const char *src, size_t len);   /* innerHTML = */
+bool nk_dom_contains(const nk_dom_t *dom, nk_node_t anc, nk_node_t n);            /* inclusive */
+bool nk_dom_attached(const nk_dom_t *dom, nk_node_t n);                           /* under the root */
+/* Preorder successor of n within the subtree of `top` (document order), or NONE. */
+nk_node_t nk_dom_next(const nk_dom_t *dom, nk_node_t n, nk_node_t top);
+/* Free every node that is neither attached nor in the detached tree of a node with keep[n] != 0
+   (keep may be NULL), then compact strings and attributes. Returns the number freed.
+   Invalidates pointers from nk_dom_str/nk_dom_attr. */
+uint32_t nk_dom_gc(nk_dom_t *dom, const uint8_t *keep);
 
 #ifdef __cplusplus
 }

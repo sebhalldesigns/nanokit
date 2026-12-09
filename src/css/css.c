@@ -131,6 +131,7 @@ static const css_kw_entry_t CSS_KW_TABLE[] =
     { "baseline",       NK_PROP_ALIGN_SELF,      NK_KW_BASELINE },
     { "visible",        NK_PROP_OVERFLOW,        NK_KW_VISIBLE },
     { "hidden",         NK_PROP_OVERFLOW,        NK_KW_HIDDEN },
+    { "scroll",         NK_PROP_OVERFLOW,        NK_KW_SCROLL },
     { "normal",         NK_PROP_FONT_WEIGHT,     NK_KW_NORMAL },
     { "bold",           NK_PROP_FONT_WEIGHT,     NK_KW_BOLD },
     { "left",           NK_PROP_TEXT_ALIGN,      NK_KW_LEFT },
@@ -179,7 +180,9 @@ static const css_longhand_t CSS_LONGHANDS[] =
     { "border-color",     NK_PROP_BORDER_COLOR,     CSS_F_COLOR },
     { "background-color", NK_PROP_BACKGROUND_COLOR, CSS_F_COLOR },
     { "color",            NK_PROP_COLOR,            CSS_F_COLOR },
-    { "overflow",         NK_PROP_OVERFLOW,         CSS_F_KW },
+    { "overflow",         NK_PROP_OVERFLOW,         CSS_F_KW | CSS_F_AUTO },
+    { "overflow-x",       NK_PROP_OVERFLOW_X,       CSS_F_KW | CSS_F_AUTO },
+    { "overflow-y",       NK_PROP_OVERFLOW_Y,       CSS_F_KW | CSS_F_AUTO },
     { "font-size",        NK_PROP_FONT_SIZE,        CSS_F_LEN },
     { "font-weight",      NK_PROP_FONT_WEIGHT,      CSS_F_KW | CSS_F_WEIGHT },
     { "line-height",      NK_PROP_LINE_HEIGHT,      CSS_F_NUM | CSS_F_LEN },
@@ -745,6 +748,11 @@ static nk_css_value_t css_mk_color(uint32_t rgba)
 
 static bool css_kw(nk_prop_t prop, const css_tok_t *t, nk_kw_t *kw)
 {
+    /* overflow-x/-y share the keywords of overflow. */
+    if (prop == NK_PROP_OVERFLOW_X || prop == NK_PROP_OVERFLOW_Y)
+    {
+        prop = NK_PROP_OVERFLOW;
+    }
     for (size_t k = 0; k < CSS_COUNT(CSS_KW_TABLE); k++)
     {
         if (CSS_KW_TABLE[k].prop == prop && css_eqi(t->s, t->n, CSS_KW_TABLE[k].name))

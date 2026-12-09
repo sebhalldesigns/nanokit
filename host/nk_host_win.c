@@ -11,7 +11,9 @@
 **                 nanokit_add_app: SDL3 window with page-drawn titlebar, WebGPU, live
 **                 resize, plus headless rendering.
 **                 nanokit_host [--page name.html] [--selftest out.bmp]
-**                 nanokit_host --shot out.bmp [--size WxH] [--page name.html] [--click X,Y]...
+**                 nanokit_host --shot out.bmp [--size WxH] [--page name.html] [--touch]
+**                              [--click X,Y | --wheel X,Y,DY | --drag X,Y,DY]...
+**                 --touch: drag-to-scroll input mode (nk_set_touch_input), also in a window.
 **
 ***************************************************************/
 
@@ -89,6 +91,7 @@ static int frame(host_t *h, const char *shot)
     nvgBeginFrame(h->vg, h->gpu->width / dpr, h->gpu->height / dpr, dpr);
     nk_layout(h->gpu->width / dpr, h->gpu->height / dpr);
     h->animating = h->app->frame && h->app->frame(&h->ag, dpr, (double)SDL_GetTicks() / 1000.0, h->app->user_data);
+    h->animating |= nk_tick((double)SDL_GetTicksNS() / 1e9);   /* scroll momentum, indicator fade */
     t2 = now_ms();
     nk_paint();
     t3 = now_ms();
@@ -231,9 +234,10 @@ static void on_action(const char *action, void *user)
     else if (!strcmp(action, "window-close")) { SDL_Event q = { .type = SDL_EVENT_QUIT }; SDL_PushEvent(&q); }
 }
 
-/* Headless: lay out and render the page offscreen (no window), save a BMP. --click simulates a
-   left click at X,Y (page units) before the shot, to check JS/hover states. */
-static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, const char *page, const float *cx, const float *cy, int nclick)
+/* Headless: lay out and render the page offscreen (no window), save a BMP. Input steps run in
+   order before the shot: --click X,Y (a left click, to check JS/hover states), --wheel X,Y,DY
+   (a wheel scroll by DY page units), --drag X,Y,DY (press, move DY in steps, release). */
+static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, const char *page, const float *cx, const float *cy, const float *cd, const char *ck, int nclick)
 {
     ULONGLONG t_start = GetTickCount64();
     static nk_gpu_t gpu;
@@ -248,7 +252,14 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
     nk_layout((float)w, (float)h);
     for (int i = 0; i < nclick; i++)
     {
-        nk_pointer_move(cx[i], cy[i]); nk_pointer_down(cx[i], cy[i]); nk_pointer_up(cx[i], cy[i]);
+        if (ck[i] == 'w') { nk_wheel(cx[i], cy[i], 0.0f, cd[i]); }
+        else if (ck[i] == 'd')
+        {
+            nk_pointer_move(cx[i], cy[i]); nk_pointer_down(cx[i], cy[i]);
+            for (int k = 1; k <= 10; k++) { nk_pointer_move(cx[i], cy[i] + cd[i] * (float)k / 10.0f); }
+            nk_pointer_up(cx[i], cy[i] + cd[i]);
+        }
+        else { nk_pointer_move(cx[i], cy[i]); nk_pointer_down(cx[i], cy[i]); nk_pointer_up(cx[i], cy[i]); }
         nk_layout((float)w, (float)h);
     }
     const float clear[4] = { 1, 1, 1, 1 };
@@ -279,16 +290,26 @@ int main(int argc, char **argv)
     const int win_w = app->width > 0 ? app->width : HOST_DEFAULT_W, win_h = app->height > 0 ? app->height : HOST_DEFAULT_H;
     const char *shot = NULL, *page = nk_app_entry, *headless = NULL; /* --selftest out.bmp, --shot out.bmp, --page name.html */
     int sw = win_w, sh = win_h, nclick = 0;
-    float cx[HOST_MAX_CLICKS], cy[HOST_MAX_CLICKS];
-    for (int i = 1; i + 1 < argc; i++)
+    float cx[HOST_MAX_CLICKS], cy[HOST_MAX_CLICKS], cd[HOST_MAX_CLICKS];
+    char ck[HOST_MAX_CLICKS];
+    for (int i = 1; i < argc; i++)
     {
+        if (!strcmp(argv[i], "--touch")) { nk_set_touch_input(true); continue; }
+        if (i + 1 >= argc) { break; }
         if (!strcmp(argv[i], "--selftest")) { shot = argv[++i]; }
         else if (!strcmp(argv[i], "--shot")) { headless = argv[++i]; }
         else if (!strcmp(argv[i], "--size")) { sscanf(argv[++i], "%dx%d", &sw, &sh); }
         else if (!strcmp(argv[i], "--page")) { page = argv[++i]; }
-        else if (!strcmp(argv[i], "--click") && nclick < HOST_MAX_CLICKS) { sscanf(argv[++i], "%f,%f", &cx[nclick], &cy[nclick]); nclick++; }
+        else if (!strcmp(argv[i], "--click") && nclick < HOST_MAX_CLICKS) { ck[nclick] = 'c'; sscanf(argv[++i], "%f,%f", &cx[nclick], &cy[nclick]); nclick++; }
+        else if ((!strcmp(argv[i], "--wheel") || !strcmp(argv[i], "--drag")) && nclick < HOST_MAX_CLICKS)
+        {
+            ck[nclick] = argv[i][2];
+            cd[nclick] = 0.0f;
+            sscanf(argv[++i], "%f,%f,%f", &cx[nclick], &cy[nclick], &cd[nclick]);
+            nclick++;
+        }
     }
-    if (headless) { return run_headless(app, headless, sw, sh, page, cx, cy, nclick); }
+    if (headless) { return run_headless(app, headless, sw, sh, page, cx, cy, cd, ck, nclick); }
     nk_trace("main entered");
     static nk_gpu_t gpu;
     nk_gpu_start(&gpu); /* adapter + device (~200 ms) init on a worker thread while we set up the window */
@@ -389,6 +410,13 @@ int main(int argc, char **argv)
                 if (e.button.button == SDL_BUTTON_LEFT) { drag_canvas = NULL; dirty |= nk_pointer_up(e.button.x, e.button.y); }
                 break;
             case SDL_EVENT_WINDOW_MOUSE_LEAVE: dirty |= nk_pointer_leave(); break;
+            case SDL_EVENT_MOUSE_WHEEL:
+            {
+                /* SDL: positive y = away from the user = scroll up. ~3 lines of 16 px per notch, as browsers. */
+                float sgn = e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+                dirty |= nk_wheel(e.wheel.mouse_x, e.wheel.mouse_y, sgn * e.wheel.x * 48.0f, -sgn * e.wheel.y * 48.0f);
+                break;
+            }
             default: break;
             }
         } while (SDL_PollEvent(&e));

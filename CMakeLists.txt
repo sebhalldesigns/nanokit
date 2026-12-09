@@ -29,8 +29,25 @@ if(EMSCRIPTEN)
 endif()
 
 add_subdirectory(thirdparty)
-add_executable(nk_embed tools/embed/embed.c)
-target_compile_definitions(nk_embed PRIVATE _CRT_SECURE_NO_WARNINGS)
+if(CMAKE_CROSSCOMPILING AND NOT CMAKE_HOST_SYSTEM_NAME STREQUAL CMAKE_SYSTEM_NAME)
+    # The embed tool runs at build time, so it must be a host binary: compile it at configure
+    # time with the host compiler (iOS from macOS: xcrun's macOS clang; override -DNK_HOST_CC=...).
+    if(NOT NK_HOST_CC)
+        set(NK_HOST_CC xcrun --sdk macosx clang)
+    endif()
+    set(_nk_embed_exe ${CMAKE_BINARY_DIR}/host-tools/nk_embed)
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/host-tools)
+    execute_process(COMMAND ${NK_HOST_CC} -O2 -o ${_nk_embed_exe} ${NANOKIT_DIR}/tools/embed/embed.c
+        RESULT_VARIABLE _rc)
+    if(NOT _rc EQUAL 0)
+        message(FATAL_ERROR "building the host nk_embed tool failed (${_rc}); set NK_HOST_CC")
+    endif()
+    add_executable(nk_embed IMPORTED GLOBAL)
+    set_target_properties(nk_embed PROPERTIES IMPORTED_LOCATION ${_nk_embed_exe})
+else()
+    add_executable(nk_embed tools/embed/embed.c)
+    target_compile_definitions(nk_embed PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 
 file(GLOB_RECURSE NK_SRC CONFIGURE_DEPENDS src/*.c src/*.cpp)
 add_library(nanokit STATIC ${NK_SRC})
@@ -47,9 +64,13 @@ if(WIN32)
     add_library(nanokit_host STATIC host/nk_host_win.c)
     target_link_libraries(nanokit_host PUBLIC nanokit)
     set_target_properties(nanokit_host PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+elseif(IOS)
+    add_library(nanokit_host STATIC host/nk_host_ios.c)
+    target_link_libraries(nanokit_host PUBLIC nanokit)
+    set_target_properties(nanokit_host PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 endif()
 
-if(NANOKIT_BUILD_EXAMPLES)
+if(NANOKIT_BUILD_EXAMPLES AND NOT IOS)   # examples/checks are desktop-only for now
     # One-off checks: not part of `all`; build with --target <name>.
     file(GLOB NK_CHECKS CONFIGURE_DEPENDS checks/*.c)
     foreach(c ${NK_CHECKS})

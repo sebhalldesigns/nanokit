@@ -7,7 +7,8 @@
 ** Author       :  SH
 ** Created      :  2026-12-06 (YYYY-MM-DD)
 ** License      :  MIT
-** Description  :  Startup/perf trace (Windows: time since process creation)
+** Description  :  Startup/perf trace (Windows: time since process creation;
+**                 elsewhere: time since the first trace call)
 **
 ***************************************************************/
 
@@ -19,7 +20,11 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <time.h>
+#endif
 
 /***************************************************************
 ** MARK: STATIC VARIABLES
@@ -32,6 +37,7 @@ static double g_last;
 ** MARK: STATIC FUNCTION DEFS
 ***************************************************************/
 
+#ifdef _WIN32
 static double since_process_start_ms(void)
 {
     FILETIME created, exited, kernel, user, now;
@@ -41,6 +47,17 @@ static double since_process_start_ms(void)
     ULARGE_INTEGER n = { { now.dwLowDateTime, now.dwHighDateTime } };
     return (double)(n.QuadPart - c.QuadPart) / 10000.0;
 }
+#else
+static double since_process_start_ms(void)
+{
+    static double t0 = -1;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    double t = ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+    if (t0 < 0) { t0 = t; }
+    return t - t0;
+}
+#endif
 
 /***************************************************************
 ** MARK: PUBLIC FUNCTIONS

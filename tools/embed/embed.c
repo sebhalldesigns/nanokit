@@ -23,6 +23,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#define _strdup strdup /* POSIX name (host tool also builds on macOS for iOS) */
+#endif
+
 /***************************************************************
 ** MARK: STATIC FUNCTION DEFS
 ***************************************************************/

@@ -1,16 +1,22 @@
-# nanokit_add_app(<target> UI <dir> [ENTRY <page>] SOURCES <files...>)
+# nanokit_add_app(<target> UI <dir> [ENTRY <page>] SOURCES <files...>
+#                  [BUNDLE_ID <id>] [DISPLAY_NAME <name>] [VERSION <x.y.z>])
 #
 # Builds an app for the current platform from one HTML/CSS/JS UI folder plus C sources that define
 # nk_app_def() (see include/nk_app.h):
 #   desktop:     <target> executable with UI embedded (no runtime file access), wgpu dll next to it,
 #                GUI subsystem on Windows. Output: ${CMAKE_BINARY_DIR}/bin.
 #   Emscripten:  WASM module + static site (UI, glue, wasm) in ${CMAKE_BINARY_DIR}/www.
+#   iOS:         <target>.app bundle (generated Info.plist: portrait, full screen, launch screen).
+#                BUNDLE_ID defaults to ${NK_IOS_BUNDLE_ID} or com.example.<target>; DISPLAY_NAME to
+#                the target name. Simulator builds (Ninja) are ad-hoc signed; device builds use the
+#                Xcode generator with automatic signing for team ${NK_IOS_TEAM}.
+#                NK_IOS_STATUS_BAR: UIStatusBarStyle (default UIStatusBarStyleLightContent).
 # UI is relative to the calling CMakeLists.txt; ENTRY defaults to index.html.
 # The app's sources can include "<anything>" relative to the calling project's root.
 include_guard(GLOBAL)
 
 function(nanokit_add_app target)
-    cmake_parse_arguments(A "" "UI;ENTRY" "SOURCES" ${ARGN})
+    cmake_parse_arguments(A "" "UI;ENTRY;BUNDLE_ID;DISPLAY_NAME;VERSION" "SOURCES" ${ARGN})
     if(NOT A_UI OR NOT A_SOURCES)
         message(FATAL_ERROR "nanokit_add_app(<target> UI <dir> [ENTRY <page>] SOURCES <files...>)")
     endif()
@@ -48,8 +54,13 @@ function(nanokit_add_app target)
         return()
     endif()
 
+    if(IOS)
+        _nanokit_ios_app(${target})
+        return()
+    endif()
+
     if(NOT WIN32)
-        message(FATAL_ERROR "nanokit_add_app: only Windows desktop and Emscripten are supported so far")
+        message(FATAL_ERROR "nanokit_add_app: only Windows desktop, iOS and Emscripten are supported so far")
     endif()
     target_link_libraries(${target} PRIVATE nanokit_host)
     # Entry page name for the host (the host reads it as `nk_app_entry`).
@@ -61,3 +72,62 @@ function(nanokit_add_app target)
     add_custom_command(TARGET ${target} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NK_WGPU_DLL} $<TARGET_FILE_DIR:${target}>)
 endfunction()
+
+# iOS half of nanokit_add_app (reads the caller's parsed A_* variables).
+macro(_nanokit_ios_app target)
+    target_link_libraries(${target} PRIVATE nanokit_host)
+    file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${target}_entry.c
+        CONTENT "const char *const nk_app_entry = \"${A_ENTRY}\";\n")
+    target_sources(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${target}_entry.c)
+    nk_embed_resources(${target} NAME app_res DIR ${A_UI})
+
+    set(NK_PLIST_EXECUTABLE ${target})
+    if(A_BUNDLE_ID)
+        set(NK_PLIST_BUNDLE_ID ${A_BUNDLE_ID})
+    elseif(NK_IOS_BUNDLE_ID)
+        set(NK_PLIST_BUNDLE_ID ${NK_IOS_BUNDLE_ID})
+    else()
+        string(REPLACE "_" "-" NK_PLIST_BUNDLE_ID "com.example.${target}")
+    endif()
+    set(NK_PLIST_DISPLAY_NAME ${target})
+    if(A_DISPLAY_NAME)
+        set(NK_PLIST_DISPLAY_NAME ${A_DISPLAY_NAME})
+    endif()
+    set(NK_PLIST_VERSION 0.1.0)
+    if(A_VERSION)
+        set(NK_PLIST_VERSION ${A_VERSION})
+    endif()
+    set(NK_PLIST_MIN_OS 16.0)
+    if(CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(NK_PLIST_MIN_OS ${CMAKE_OSX_DEPLOYMENT_TARGET})
+    endif()
+    set(NK_PLIST_STATUS_BAR UIStatusBarStyleLightContent)
+    if(NK_IOS_STATUS_BAR)
+        set(NK_PLIST_STATUS_BAR ${NK_IOS_STATUS_BAR})
+    endif()
+    set(_sim FALSE)
+    set(NK_PLIST_PLATFORM iPhoneOS)
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        set(_sim TRUE)
+        set(NK_PLIST_PLATFORM iPhoneSimulator)
+    endif()
+    set(_plist ${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist)
+    configure_file(${NANOKIT_DIR}/cmake/ios/Info.plist.in ${_plist} @ONLY)
+
+    set_target_properties(${target} PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${_plist}
+        MACOSX_BUNDLE_GUI_IDENTIFIER ${NK_PLIST_BUNDLE_ID}
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${NK_PLIST_BUNDLE_ID}
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY 1
+        XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
+        XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${NK_IOS_TEAM}")
+    if(_sim AND NOT CMAKE_GENERATOR STREQUAL "Xcode")
+        # The simulator only needs an ad-hoc signature on the whole bundle.
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND codesign --force --sign - --timestamp=none $<TARGET_BUNDLE_DIR:${target}>
+            COMMENT "Ad-hoc signing ${target}.app")
+    elseif(NOT CMAKE_GENERATOR STREQUAL "Xcode")
+        message(WARNING "nanokit_add_app: iOS device builds need the Xcode generator for signing (see the ios preset)")
+    endif()
+endmacro()

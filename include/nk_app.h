@@ -68,6 +68,11 @@ typedef struct nk_app_def_t
 
     /* Desktop: a left-button drag that started inside a <canvas>; dx, dy in page units. */
     void (*canvas_drag)(const char *canvas_id, float dx, float dy, void *user_data);
+
+    /* Mobile (iOS): the app is about to go to the background (rendering stops; save state
+       here) and has come back to the foreground (the host redraws after this). */
+    void (*suspend)(void *user_data);
+    void (*resume)(void *user_data);
 } nk_app_def_t;
 
 /***************************************************************

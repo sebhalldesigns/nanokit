@@ -35,6 +35,7 @@ typedef struct SDL_Thread SDL_Thread;
 typedef struct
 {
     SDL_Window *window;         /* NULL when headless */
+    void *metal_view;           /* Apple: SDL_MetalView whose CAMetalLayer backs the surface */
     WGPUInstance instance;
     WGPUSurface surface;
     WGPUAdapter adapter;

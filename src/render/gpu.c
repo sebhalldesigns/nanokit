@@ -7,7 +7,7 @@
 ** Author       :  SH
 ** Created      :  2026-12-06 (YYYY-MM-DD)
 ** License      :  MIT
-** Description  :  WebGPU device + window surface (desktop, SDL3)
+** Description  :  WebGPU device + window surface (SDL3: Windows HWND, iOS Metal layer)
 **
 ***************************************************************/
 
@@ -129,6 +129,9 @@ static int SDLCALL init_thread(void *arg)
     WGPUInstanceExtras ex;
     memset(&ex, 0, sizeof(ex));
     ex.chain.sType = (WGPUSType)WGPUSType_InstanceExtras;
+#if defined(__APPLE__)
+    ex.backends = WGPUInstanceBackend_Metal;
+#else
     const char *be = getenv("NK_GPU_BACKEND");
     ex.backends = (be && !strcmp(be, "vulkan")) ? WGPUInstanceBackend_Vulkan : WGPUInstanceBackend_DX12;
     ex.dx12ShaderCompiler = WGPUDx12Compiler_Fxc;
@@ -136,6 +139,7 @@ static int SDLCALL init_thread(void *arg)
        is being resized (the default HWND swapchain is). NK_GPU_PRESENT=hwnd selects the old path. */
     const char *pr = getenv("NK_GPU_PRESENT");
     ex.dx12PresentationSystem = (pr && !strcmp(pr, "hwnd")) ? WGPUDx12SwapchainKind_DxgiFromHwnd : WGPUDx12SwapchainKind_DxgiFromVisual;
+#endif
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     id.nextInChain = &ex.chain;
     gpu->instance = wgpuCreateInstance(&id);
@@ -206,10 +210,22 @@ bool nk_gpu_attach(nk_gpu_t *gpu, SDL_Window *window, int width, int height)
         return true;
     }
 
+#if defined(__APPLE__)
+    /* Apple (iOS): wgpu presents through the CAMetalLayer of an SDL Metal view. */
+    gpu->metal_view = SDL_Metal_CreateView(window);
+    if (!gpu->metal_view)
+    {
+        fprintf(stderr, "SDL_Metal_CreateView: %s\n", SDL_GetError());
+        return false;
+    }
+    WGPUSurfaceSourceMetalLayer src = WGPU_SURFACE_SOURCE_METAL_LAYER_INIT;
+    src.layer = SDL_Metal_GetLayer(gpu->metal_view);
+#else
     SDL_PropertiesID props = SDL_GetWindowProperties(window);
     WGPUSurfaceSourceWindowsHWND src = WGPU_SURFACE_SOURCE_WINDOWS_HWND_INIT;
     src.hwnd = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
     src.hinstance = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, NULL);
+#endif
     WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
     sd.nextInChain = &src.chain;
     gpu->surface = wgpuInstanceCreateSurface(gpu->instance, &sd);
@@ -350,6 +366,7 @@ void nk_gpu_shutdown(nk_gpu_t *gpu)
     if (gpu->adapter) { wgpuAdapterRelease(gpu->adapter); }
     if (gpu->surface) { wgpuSurfaceRelease(gpu->surface); }
     if (gpu->instance) { wgpuInstanceRelease(gpu->instance); }
+    if (gpu->metal_view) { SDL_Metal_DestroyView(gpu->metal_view); }
     memset(gpu, 0, sizeof(*gpu));
 }
 

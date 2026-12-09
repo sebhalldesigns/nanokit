@@ -4,7 +4,8 @@
 cmake_minimum_required(VERSION 3.25)
 project(nanokit C CXX)
 
-set(NANOKIT_DIR ${CMAKE_CURRENT_LIST_DIR})
+# Cache (internal) so nanokit_add_app() sees it from the parent project's scope too.
+set(NANOKIT_DIR ${CMAKE_CURRENT_LIST_DIR} CACHE INTERNAL "nanokit source dir")
 option(NANOKIT_BUILD_EXAMPLES "Build the demo app, gpu_demo and the checks" ${PROJECT_IS_TOP_LEVEL})
 
 if(PROJECT_IS_TOP_LEVEL)

@@ -79,6 +79,11 @@ typedef struct nk_app_def_t
 ** MARK: FUNCTION DEFS
 ***************************************************************/
 
+/* Thread-safe: run fn(user) on the UI thread soon (between events), then redraw. For background
+   work (sync, sensors) that must touch the page, e.g. nk_js_emit. Desktop and iOS hosts. */
+typedef void (*nk_app_post_fn)(void *user);
+void nk_app_post(nk_app_post_fn fn, void *user);
+
 /* Defined by the app, exactly once. Must return the same pointer every time. */
 const nk_app_def_t *nk_app_def(void);
 

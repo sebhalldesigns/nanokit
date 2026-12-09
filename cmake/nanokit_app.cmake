@@ -1,4 +1,4 @@
-# nanokit_add_app(<target> UI <dir> [ENTRY <page>] SOURCES <files...>
+# nanokit_add_app(<target> UI <dir> [ENTRY <page>] [BUNDLE_ID id] [DISPLAY_NAME n] [VERSION v] [PLIST_EXTRA file] SOURCES <files...>)
 #                  [BUNDLE_ID <id>] [DISPLAY_NAME <name>] [VERSION <x.y.z>])
 #
 # Builds an app for the current platform from one HTML/CSS/JS UI folder plus C sources that define
@@ -16,7 +16,7 @@
 include_guard(GLOBAL)
 
 function(nanokit_add_app target)
-    cmake_parse_arguments(A "" "UI;ENTRY;BUNDLE_ID;DISPLAY_NAME;VERSION" "SOURCES" ${ARGN})
+    cmake_parse_arguments(A "" "UI;ENTRY;PLIST_EXTRA;BUNDLE_ID;DISPLAY_NAME;VERSION" "SOURCES" ${ARGN})
     if(NOT A_UI OR NOT A_SOURCES)
         message(FATAL_ERROR "nanokit_add_app(<target> UI <dir> [ENTRY <page>] SOURCES <files...>)")
     endif()
@@ -110,6 +110,13 @@ macro(_nanokit_ios_app target)
     if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
         set(_sim TRUE)
         set(NK_PLIST_PLATFORM iPhoneSimulator)
+    endif()
+    # PLIST_EXTRA: a file of extra <key>/<value> pairs (e.g. location usage strings, background modes).
+    set(NK_PLIST_EXTRA "")
+    if(A_PLIST_EXTRA)
+        cmake_path(ABSOLUTE_PATH A_PLIST_EXTRA BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE)
+        file(READ ${A_PLIST_EXTRA} NK_PLIST_EXTRA)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${A_PLIST_EXTRA})
     endif()
     set(_plist ${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist)
     configure_file(${NANOKIT_DIR}/cmake/ios/Info.plist.in ${_plist} @ONLY)

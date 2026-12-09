@@ -30,6 +30,7 @@
 #include <render/nvg_wgpu.h>
 #include "nk_host_ios.h"
 #include "nk_scroll_ios.h"
+#include "nk_post.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -197,6 +198,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         SDL_Log("SDL_Init: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
+    nk_post_init();
     /* Not fullscreen/borderless, so the status bar stays visible; the size is ignored on iOS. */
     h->win = SDL_CreateWindow(h->app->title ? h->app->title : "nanokit", 390, 844,
                               SDL_WINDOW_METAL | SDL_WINDOW_HIGH_PIXEL_DENSITY);
@@ -231,6 +233,11 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
     host_t *h = appstate;
     const nk_app_def_t *app = h->app;
     float px, py;
+    if (nk_post_dispatch(e))
+    {
+        h->dirty = true;
+        return SDL_APP_CONTINUE;
+    }
     switch (e->type)
     {
     case SDL_EVENT_QUIT:

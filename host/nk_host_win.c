@@ -26,6 +26,7 @@
 #include <trace.h>
 #include <render/gpu.h>
 #include <render/nvg_wgpu.h>
+#include "nk_post.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -315,6 +316,7 @@ int main(int argc, char **argv)
     nk_gpu_start(&gpu); /* adapter + device (~200 ms) init on a worker thread while we set up the window */
     SDL_SetHint(SDL_HINT_WINDOWS_ERASE_BACKGROUND_MODE, "2"); /* strip revealed while growing is black, not white */
     if (!SDL_Init(SDL_INIT_VIDEO)) { return 1; }
+    nk_post_init();
     nk_trace("sdl init");
     /* We create the HWND ourselves: WS_EX_NOREDIRECTIONBITMAP removes DWM's GDI redirection surface,
        which DWM otherwise stretches (stale content) during live resize when it draws the frame. */
@@ -392,6 +394,7 @@ int main(int argc, char **argv)
         if (!(host.animating ? SDL_WaitEventTimeout(&e, 1) : SDL_WaitEvent(&e))) { if (host.animating) { frame(&host, NULL); continue; } break; }
         do
         {
+            if (nk_post_dispatch(&e)) { dirty = true; continue; }
             switch (e.type)
             {
             case SDL_EVENT_QUIT: run = false; break;

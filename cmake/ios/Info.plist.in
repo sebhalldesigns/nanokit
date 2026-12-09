@@ -52,5 +52,8 @@
     <string>@NK_PLIST_STATUS_BAR@</string>
     <key>UIViewControllerBasedStatusBarAppearance</key>
     <false/>
+    <key>CADisableMinimumFrameDurationOnPhone</key>
+    <true/>
+@NK_PLIST_EXTRA@
 </dict>
 </plist>

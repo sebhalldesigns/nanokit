@@ -54,6 +54,26 @@ static const char page[] =
     "console.log('script ok');"
     "</script></body></html>";
 
+
+/* Dynamic DOM + scrolling: tree edits, lifetime of wrappers of removed nodes across node GC,
+   and the scroll offset in hit testing. */
+static const char page2[] =
+    "<html><head><style>.l{height:100px;overflow:auto}.r{height:20px}</style></head><body>"
+    "<div class=\"l\" id=\"l\"></div>"
+    "<script>"
+    "function ck(c, m) { if (!c) nanokit.call('check', 'FAIL ' + m); }"
+    "var l = document.getElementById('l'), hits = [];"
+    "for (var i = 0; i < 50; i++) { var r = document.createElement('div'); r.className = 'r'; r.textContent = 'row ' + i;"
+    "  (function (k) { r.addEventListener('click', function () { hits.push(k); }); })(i); l.appendChild(r); }"
+    "ck(l.children.length === 50 && l.firstElementChild.textContent === 'row 0', 'append');"
+    "var x = document.createElement('div'); x.textContent = 'x'; l.insertBefore(x, l.children[1]);"
+    "ck(l.children[1] === x && l.children[2].textContent === 'row 1' && x.nextElementSibling === l.children[2], 'insertBefore');"
+    "ck(l.removeChild(x) === x && x.parentNode === null && l.children.length === 50, 'removeChild');"
+    "var thrown = false; try { l.removeChild(x); } catch (e) { thrown = true; } ck(thrown, 'removeChild non-child throws');"
+    "thrown = false; try { x.appendChild(document.body); } catch (e) { thrown = true; } ck(thrown, 'cycle throws');"
+    "var kept = l.children[49]; kept.remove(); ck(!kept.isConnected && l.children.length === 49, 'remove');"
+    "</script></body></html>";
+
 int main(int argc, char **argv)
 {
     static nk_gpu_t gpu;
@@ -81,6 +101,33 @@ int main(int argc, char **argv)
     nk_js_eval("syntax error here (", "bad.js");    /* must report, not crash */
     printf("changed flags: down=%d up=%d emit=%d emit-null=%d, add calls=%d\n", c1, c2, c3, c4, g_calls);
     if (!c2 || !c3 || g_calls != 1) { g_fail++; }
+
+
+    /* ---- page 2: dynamic DOM + scroll ---- */
+    if (!nk_load_html(page2, sizeof page2 - 1)) { fprintf(stderr, "load2 failed\n"); return 1; }
+    nk_layout((float)w, (float)h);
+    nk_wheel(10, 50, 0, 205);          /* list is 100px high: rows 10.25.. visible */
+    nk_pointer_down(10, 50); nk_pointer_up(10, 50);     /* page y 50 -> content y 255 -> row 12 */
+    nk_js_eval("ck(hits.join() === '12', 'hit test with scroll offset: ' + hits.join());"
+               "ck(l.scrollTop === 205, 'scrollTop ' + l.scrollTop);"
+               "l.scrollTop = 100000;", "check3");
+    nk_js_refresh();
+    nk_js_eval("ck(l.scrollTop === 880, 'scrollTop clamped ' + l.scrollTop);", "check4");
+    /* Churn: rebuild 60x via innerHTML (far beyond the node capacity without reclamation), while a
+       wrapper of a removed node stays alive and usable. */
+    for (int i = 0; i < 60; i++)
+    {
+        nk_js_eval("var s = ''; for (var i = 0; i < 40; i++) s += '<div class=\"r\"><span>a</span> b ' + i + '</div>';"
+                   "l.innerHTML = s; l.firstElementChild.addEventListener('click', function () { hits.push('f'); });", "churn");
+        nk_js_refresh();
+    }
+    nk_js_eval("ck(l.children.length === 40 && l.lastElementChild.textContent === 'a b 39', 'innerHTML ' + l.children.length);"
+               "kept.textContent = 'still here'; kept.className = 'r'; ck(kept.textContent === 'still here' && !kept.isConnected, 'stale wrapper');"
+               "l.appendChild(kept); ck(l.lastElementChild === kept, 'reattach');"
+               "l.innerHTML = ''; ck(l.children.length === 0 && l.firstElementChild === null, 'innerHTML clear');"
+               "nanokit.call('check', 'done2');", "check5");
+    nk_js_refresh();
+    nk_pointer_down(10, 10); nk_pointer_up(10, 10);    /* nothing there any more: must not crash */
 
     if (argc > 1)
     {

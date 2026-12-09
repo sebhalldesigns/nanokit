@@ -68,6 +68,27 @@ bool nk_pointer_down(float x, float y);
 bool nk_pointer_up(float x, float y);   /* press+release on the same data-action element fires the handler */
 bool nk_pointer_leave(void);
 
+/* ---- Scrolling. Elements with overflow auto|scroll (overflow-x/-y too) clip their content,
+   which keeps its natural size, and paint/hit-test it shifted by their scroll offset. ---- */
+/* Mouse wheel / trackpad at (x,y): scrolls the innermost scrollable under the point. dx,dy in page units. Returns true if a redraw is needed. */
+bool nk_wheel(float x, float y, float dx, float dy);
+/* Touch mode: when on, a pointer drag of more than ~8 px that starts inside a scrollable scrolls it
+   (and cancels the press: no :active, no click), with momentum on release. Off by default (desktop mouse). */
+void nk_set_touch_input(bool on);
+/* Advance animations (scroll momentum) to time t (seconds). Returns true while still animating: keep calling each frame. */
+bool nk_tick(double t);
+
+/* For hosts that drive scrolling natively (e.g. a UIScrollView): a scrollable is identified by an
+   int handle (valid until the element is removed or the page reloads). */
+typedef struct { float x, y, w, h; } nk_rect_t;
+/* Handle of the innermost scrollable under the point whose content overflows, or -1. */
+int nk_scrollable_at(float x, float y);
+/* Its client box (viewport) in page units, content size and current offset (any out pointer may be NULL). */
+bool nk_scroll_info(int h, nk_rect_t *viewport, float *content_w, float *content_h, float *off_x, float *off_y);
+/* Set the offset directly, bypassing physics. NOT clamped, so a native scroll view can rubber-band
+   (content simply shifts inside the clip); the next relayout clamps it. Returns true if a redraw is needed. */
+bool nk_scroll_set(int h, float off_x, float off_y);
+
 /* Clicking an element (or a descendant) that has a data-action="name" attribute calls this
    with "name". Hosts implement window-minimize / window-maximize / window-close etc. */
 typedef void (*nk_action_fn)(const char *action, void *user);
@@ -84,7 +105,6 @@ nk_region_t nk_region_at(float x, float y);
    units after nk_layout (false if absent/not laid out); the host renders it however it likes
    (WebGPU, offscreen) and hands the result back as a NanoVG image, which nk_paint then draws
    inside the box (honouring border-radius). Pass image 0 to clear. */
-typedef struct { float x, y, w, h; } nk_rect_t;
 bool nk_canvas_rect(const char *id, nk_rect_t *out);
 void nk_canvas_set_image(const char *id, int image);
 const char *nk_canvas_at(float x, float y);     /* id of the canvas under a point (valid until the next load), or NULL */
@@ -95,8 +115,9 @@ void nk_paint(void);
 /* ---- JS bridge (QuickJS-ng). Page <script> elements (inline, or src= from the embedded
    resources) run inside nk_load_html, after the DOM is built and before the first style pass;
    pages without scripts never create a JS context. JS sees a small DOM subset (document.
-   querySelector/querySelectorAll/getElementById; element textContent, classList, get/setAttribute,
-   style, addEventListener for click/pointerdown/pointerup/pointermove), console.log, and the
+   querySelector/querySelectorAll/getElementById/createElement; element textContent, classList, get/setAttribute,
+   style, appendChild/insertBefore/removeChild/remove/children/innerHTML=, scrollTop/scrollLeft,
+   addEventListener for click/pointerdown/pointerup/pointermove; see docs/app-guide.md), console.log, and the
    nanokit bridge: nanokit.call(name, argsJson) -> value, nanokit.on(event, cb) -> unsubscribe.
    argsJson is JSON text (a string) or any JSON-able value; the result is the handler's JSON, parsed. ---- */
 

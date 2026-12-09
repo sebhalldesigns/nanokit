@@ -22,13 +22,16 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 - Layout is flexbox only. Every container that has several children should say `display:flex` and a `flex-direction`. `display:block` stacks children vertically at full width (like a column flex container).
 - Use `flex:1` to fill space, `gap` for spacing, fixed `width/height` in px for bars and sidebars. The page root fills the window (`html,body{height:100%}` and a root `div` with `height:100%`).
 - Sizes in `px`, `rem`, `%`. Colours as `#rrggbb`/`rgb()`/`rgba()`. No gradients, shadows, transitions, animations, media queries, `calc()`, `position`, grid, `float`, pseudo-elements, `var()` (var() coming).
+- Scrolling: `overflow:auto|scroll` (or `overflow-y`/`overflow-x`) on a box with a bounded size (fixed `height`, or `flex:1` inside a sized column) makes it a scroll container: its children keep their natural size, are clipped, and scroll by mouse wheel (touch drag on touch hosts). A thin overlay scrollbar shows while scrolling. JS: `el.scrollTop/scrollLeft` (get/set).
 - State styling only via `:hover` and `:active` (and classes you toggle from JS, e.g. `.selected`).
 - Text: one bundled font. `font-size`, `font-weight` (normal|bold), `line-height`, `text-align` only.
 
 ## JS rules (nanokit embeds QuickJS-ng)
 - `<script>` (inline or `src="x.js"`, path relative to the UI folder) runs when the page loads, after the DOM is built; place it at the end of `<body>`. Scripts are classic (not modules), synchronous.
 - DOM available: `document.getElementById/querySelector/querySelectorAll` (selectors from the CSS subset, no :hover), `document.body`; elements: `textContent` (get/set), `id`, `className`, `tagName`, `parentElement`, `classList.add/remove/toggle/contains`, `getAttribute/setAttribute/removeAttribute/hasAttribute`, `style.<prop> = ...` / `style.setProperty` (writes the inline `style` attribute), `querySelector(All)` scoped to the element, `addEventListener/removeEventListener` for `click`, `pointerdown`, `pointerup`, `pointermove` (events bubble; event has `target`, `currentTarget`, `clientX/Y`, `stopPropagation()`). `console.log/warn/error`.
-- Not available (yet): `createElement/appendChild/remove`, `innerHTML`, `fetch`, `setTimeout/requestAnimationFrame`, `localStorage`. Changing the DOM restyles and relayouts the page after the current event; no manual redraw.
+- Building the DOM: `document.createElement(tag)`, `appendChild`, `insertBefore(node, ref|null)`, `append(...)`, `removeChild`, `remove()`, `replaceChildren(...)`, `innerHTML = '...'` (setter only: parses the subset HTML and replaces the children; `''` clears; scripts in it do not run), `children` (array snapshot), `childElementCount`, `firstElementChild/lastElementChild`, `nextElementSibling/previousElementSibling`, `parentNode`, `isConnected`, `contains`. Elements only (no text-node objects: use `textContent`). Removed elements can be kept and re-inserted; their listeners stay. Scroll: `scrollTop/scrollLeft` (setter clamps at the next layout), `scrollHeight/scrollWidth/clientHeight/clientWidth` (from the last layout).
+- Not available (yet): `innerHTML` getter, `fetch`, `setTimeout/requestAnimationFrame`, `localStorage`. Changing the DOM restyles and relayouts the page after the current event; no manual redraw.
+- Capacity: a page holds up to 4096 nodes at once (an element plus one per text run). Removed nodes are reclaimed automatically once nothing references them, so rebuilding a 200-row list repeatedly is fine; a list of thousands of rows is not (page it, or virtualize).
 - Bridge to the core (identical on desktop and web): `nanokit.call(name, args)` runs a command registered in C (`nk_js_register`) and returns its result; `args` is JSON text (a string) or any JSON-able value; throws if the command is unknown. `nanokit.on(event, fn)` subscribes to events the core emits (`nk_js_emit`); it returns an unsubscribe function. Handler results and event payloads are JSON.
 - Keep scripts small; edits should be fast (<100 ms).
 
@@ -45,6 +48,11 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 - Native: `build\win-clangcl\bin\nk_demo.exe --page gallery.html`
 - Web (any browser, plain static files): `python -m http.server 8099 -d examples/pages` then open `http://127.0.0.1:8099/gallery.html`
 - Headless native shot: `nk_demo --shot out.bmp --size 900x600 --page gallery.html [--click X,Y]...` (clicks run the page's JS, e.g. tab switches).
+
+## Scrolling list (dynamic DOM)
+`examples/pages/list.html`: a fixed header and a scrollable list of 200 rows created with `createElement`; clicking a row updates the header, "Rebuild list" recreates it with `innerHTML`.
+- Native: `build\win-clangcl\bin\nk_demo.exe --page list.html` (add `--touch` to drag-scroll with the mouse, with momentum)
+- Headless: `nk_demo --shot out.bmp --size 600x500 --page list.html --wheel 300,300,1500 --click 300,200` (`--wheel X,Y,DY` scrolls by DY page units; `--drag X,Y,DY` with `--touch` drags)
 
 ## Viewport (`<canvas>`)
 `examples/pages/viewport.html` has a `<canvas id="view">`. nanokit lays it out like any box (border, radius, flex); the host renders into it and hands back a texture: `nk_canvas_rect("view", &r)` for the size, render offscreen with WebGPU, wrap the view with `nvg_wgpu_wrap_view`, then `nk_canvas_set_image("view", img)` (see `examples/cube.c`, a spinning MSAA cube). On the web `examples/pages/cube.js` draws the same cube into the real canvas with WebGPU (skipped where `navigator.gpu` is absent, i.e. on nanokit).
@@ -66,4 +74,4 @@ const nk_app_def_t *nk_app_def(void)
 add_subdirectory(libs/nanokit)
 nanokit_add_app(myapp UI ui ENTRY index.html SOURCES src/app.c)
 ```
-`cmake --preset win-clangcl` builds `myapp.exe` (UI embedded; flags `--page`, `--shot out.bmp [--size WxH] [--click X,Y]`); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.
+`cmake --preset win-clangcl` builds `myapp.exe` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY]`); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.

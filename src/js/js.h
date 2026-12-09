@@ -24,6 +24,7 @@ extern "C" {
 
 #include <dom/dom.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 /***************************************************************
 ** MARK: CONSTANTS & MACROS
@@ -52,6 +53,12 @@ bool nk_js_take_dirty(void);
 bool nk_js_pointer_down(nk_node_t n, float x, float y);
 bool nk_js_pointer_move(nk_node_t n, float x, float y);
 bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y);
+
+/* Node reclamation: true if JS detached nodes since the last collection. nk_js_gc_roots sets
+   keep[n] for every node a live JS wrapper refers to; with `full` it first lets wrappers of
+   detached nodes become collectable and runs the JS GC. */
+bool nk_js_gc_wanted(void);
+void nk_js_gc_roots(uint8_t *keep, bool full);
 
 #ifdef __cplusplus
 }

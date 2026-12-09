@@ -25,6 +25,7 @@
 #include <style/style.h>
 #include <layout/layout.h>
 #include <js/js.h>
+#include <scroll/scroll.h>
 
 #include <yoga/Yoga.h>
 
@@ -40,6 +41,8 @@
 #define TEXT_POOL    (64 * 1024)
 #define MAX_ROWS     256
 #define ROOT_FONT_PX 16.0f
+#define TOUCH_SLOP   8.0f      /* px a touch may move before it becomes a scroll */
+#define TOUCH_ARM_MS 100.0     /* a touch shows :active only after resting this long */
 
 /***************************************************************
 ** MARK: TYPEDEFS
@@ -50,6 +53,7 @@ typedef struct
     YGNodeRef y;
     nk_node_t owner;     /* element whose style applies */
     bool is_text;
+    bool scroll;         /* overflow auto|scroll: children are offset by the scroll position */
     uint32_t text_off, text_len;
 } box_t;
 
@@ -61,6 +65,7 @@ static nk_action_fn g_action_fn;
 static void *g_action_user;
 static nk_node_t g_hover = NK_NODE_NONE, g_active = NK_NODE_NONE;
 static float g_vw, g_vh;
+static bool g_laid_out;     /* the tree has a layout for g_vw x g_vh */
 static const nk_resource_t *g_res;
 static size_t g_res_count;
 static NVGcontext *g_vg;
@@ -81,6 +86,16 @@ static char g_text[TEXT_POOL];
 static uint32_t g_text_used;
 static YGConfigRef g_config;
 static YGNodeRef g_root;
+
+/* Touch input (nk_set_touch_input): a press becomes either a tap or a drag-scroll. */
+static bool g_touch;
+static struct
+{
+    bool down, armed, dragging;
+    float x, y;
+    double ms;
+    nk_node_t node, scroller;
+} g_tp = { .node = NK_NODE_NONE, .scroller = NK_NODE_NONE };
 
 /***************************************************************
 ** MARK: STATIC FUNCTION DEFS
@@ -174,6 +189,29 @@ static YGAlign align_of(uint8_t kw)
     }
 }
 
+static bool ov_scrolls(const nk_css_value_t *v)
+{
+    return v->unit == NK_UNIT_AUTO || (v->unit == NK_UNIT_KEYWORD && v->kw == NK_KW_SCROLL);
+}
+
+static bool ov_visible(const nk_css_value_t *v)
+{
+    return v->unit == NK_UNIT_NONE || (v->unit == NK_UNIT_KEYWORD && v->kw == NK_KW_VISIBLE);
+}
+
+/* Per-axis overflow of an element. As in CSS, a `visible` axis next to a non-visible one
+   computes to auto. clip: content is clipped; sx/sy: the axis scrolls. */
+static void overflow_axes(nk_node_t el, bool *clip, bool *sx, bool *sy)
+{
+    const nk_css_value_t *v = g_style[el].v;
+    const nk_css_value_t *ox = v[NK_PROP_OVERFLOW_X].unit != NK_UNIT_NONE ? &v[NK_PROP_OVERFLOW_X] : &v[NK_PROP_OVERFLOW];
+    const nk_css_value_t *oy = v[NK_PROP_OVERFLOW_Y].unit != NK_UNIT_NONE ? &v[NK_PROP_OVERFLOW_Y] : &v[NK_PROP_OVERFLOW];
+    bool any_scroll = ov_scrolls(ox) || ov_scrolls(oy);
+    *clip = !ov_visible(ox) || !ov_visible(oy);
+    *sx = ov_scrolls(ox) || (any_scroll && ov_visible(ox));
+    *sy = ov_scrolls(oy) || (any_scroll && ov_visible(oy));
+}
+
 static void apply_style(YGNodeRef n, nk_node_t el)
 {
     const nk_style_t *s = &g_style[el];
@@ -233,7 +271,13 @@ static void apply_style(YGNodeRef n, nk_node_t el)
         apply_edge(n, edges[i], &v[NK_PROP_PADDING_TOP + i], em, 1);
         apply_edge(n, edges[i], &v[NK_PROP_BORDER_TOP_WIDTH + i], em, 2);
     }
-    if (v[NK_PROP_OVERFLOW].unit == NK_UNIT_KEYWORD && v[NK_PROP_OVERFLOW].kw == NK_KW_HIDDEN)
+    bool clip, sx, sy;
+    overflow_axes(el, &clip, &sx, &sy);
+    if (sx || sy)
+    {
+        YGNodeStyleSetOverflow(n, YGOverflowScroll);
+    }
+    else if (clip)
     {
         YGNodeStyleSetOverflow(n, YGOverflowHidden);
     }
@@ -363,12 +407,14 @@ static YGNodeRef build_element(nk_node_t el)
         return NULL;
     }
     YGNodeRef y = YGNodeNewWithConfig(g_config);
-    if (!new_box(y, el))
+    box_t *box = new_box(y, el);
+    if (!box)
     {
         YGNodeFree(y);
         return NULL;
     }
     apply_style(y, el);
+    box->scroll = YGNodeStyleGetOverflow(y) == YGOverflowScroll;
 
     nk_node_t c = g_dom.nodes[el].first_child;
     while (c != NK_NODE_NONE)
@@ -393,7 +439,65 @@ static YGNodeRef build_element(nk_node_t el)
             c = g_dom.nodes[c].next_sibling;
         }
     }
+    if (box->scroll)
+    {
+        /* Content keeps its natural size and overflows (browsers get this from min-size:auto,
+           which Yoga lacks): no shrinking unless the author asked for it. */
+        for (size_t i = 0; i < YGNodeGetChildCount(y); i++)
+        {
+            YGNodeRef cy = YGNodeGetChild(y, i);
+            const box_t *cb = YGNodeGetContext(cy);
+            if (cb->is_text || g_style[cb->owner].v[NK_PROP_FLEX_SHRINK].unit == NK_UNIT_NONE)
+            {
+                YGNodeStyleSetFlexShrink(cy, 0.0f);
+            }
+        }
+    }
     return y;
+}
+
+/* After a layout pass: record every scroll container's client and content size. */
+static void update_scroll_extents(void)
+{
+    scroll_begin_pass();
+    for (uint32_t i = 0; i < g_nbox; i++)
+    {
+        const box_t *b = &g_box[i];
+        if (!b->scroll || YGNodeStyleGetDisplay(b->y) == YGDisplayNone)
+        {
+            continue;
+        }
+        YGNodeRef y = b->y;
+        float bl = YGNodeLayoutGetBorder(y, YGEdgeLeft), bt = YGNodeLayoutGetBorder(y, YGEdgeTop);
+        float vw = YGNodeLayoutGetWidth(y) - bl - YGNodeLayoutGetBorder(y, YGEdgeRight);
+        float vh = YGNodeLayoutGetHeight(y) - bt - YGNodeLayoutGetBorder(y, YGEdgeBottom);
+        float right = 0.0f, bottom = 0.0f;
+        for (size_t k = 0; k < YGNodeGetChildCount(y); k++)
+        {
+            YGNodeRef c = YGNodeGetChild(y, k);
+            if (YGNodeStyleGetDisplay(c) == YGDisplayNone)
+            {
+                continue;
+            }
+            right = fmaxf(right, YGNodeLayoutGetLeft(c) + YGNodeLayoutGetWidth(c) + YGNodeLayoutGetMargin(c, YGEdgeRight));
+            bottom = fmaxf(bottom, YGNodeLayoutGetTop(c) + YGNodeLayoutGetHeight(c) + YGNodeLayoutGetMargin(c, YGEdgeBottom));
+        }
+        float cw = right - bl + YGNodeLayoutGetPadding(y, YGEdgeRight);
+        float ch = bottom - bt + YGNodeLayoutGetPadding(y, YGEdgeBottom);
+        bool clip, sx, sy;
+        overflow_axes(b->owner, &clip, &sx, &sy);
+        scroll_set_extent(b->owner, sx, sy, vw, vh, fmaxf(cw, vw), fmaxf(ch, vh));
+    }
+    scroll_end_pass();
+}
+
+static void calc_layout(void)
+{
+    YGNodeStyleSetWidth(g_root, g_vw);
+    YGNodeStyleSetHeight(g_root, g_vh);
+    YGNodeCalculateLayout(g_root, g_vw, g_vh, YGDirectionLTR);
+    update_scroll_extents();
+    g_laid_out = true;
 }
 
 static void reset_tree(void)
@@ -435,6 +539,37 @@ static const unsigned char *builtin_font(const char *name, size_t *size)
 static NVGcolor color_of(uint32_t rgba)
 {
     return nvgRGBA((rgba >> 24) & 255, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255);
+}
+
+/* Thin rounded scrollbar thumb, shown briefly after the container scrolled (overlay style). */
+static void paint_indicator(nk_node_t n, float x, float y)
+{
+    const scroll_t *s = scroll_of(n);
+    float a = scroll_indicator_alpha(n);
+    if (a <= 0.0f)
+    {
+        return;
+    }
+    NVGcolor col = nvgRGBAf(0.5f, 0.5f, 0.5f, 0.75f * a);
+    float my = scroll_max_y(s), mx = scroll_max_x(s);
+    if (my > 0.0f)
+    {
+        float th = fmaxf(24.0f, s->vh * s->vh / s->ch) - 4.0f;
+        float ty = y + 2.0f + (s->vh - 4.0f - th) * (s->y / my);
+        nvgBeginPath(g_vg);
+        nvgRoundedRect(g_vg, x + s->vw - 6.0f, ty, 4.0f, th, 2.0f);
+        nvgFillColor(g_vg, col);
+        nvgFill(g_vg);
+    }
+    if (mx > 0.0f)
+    {
+        float tw = fmaxf(24.0f, s->vw * s->vw / s->cw) - 4.0f;
+        float tx = x + 2.0f + (s->vw - 4.0f - tw) * (s->x / mx);
+        nvgBeginPath(g_vg);
+        nvgRoundedRect(g_vg, tx, y + s->vh - 6.0f, tw, 4.0f, 2.0f);
+        nvgFillColor(g_vg, col);
+        nvgFill(g_vg);
+    }
 }
 
 static void paint_box(YGNodeRef y, float ox, float oy)
@@ -550,7 +685,14 @@ static void paint_box(YGNodeRef y, float ox, float oy)
         nvgStroke(g_vg);
     }
 
-    bool clip = YGNodeStyleGetOverflow(y) == YGOverflowHidden;
+    bool clip = YGNodeStyleGetOverflow(y) != YGOverflowVisible;
+    float sx = 0.0f, sy = 0.0f;
+    if (b->scroll)
+    {
+        const scroll_t *ss = scroll_of(b->owner);
+        sx = ss->x;
+        sy = ss->y;
+    }
     if (clip)
     {
         nvgSave(g_vg);
@@ -558,7 +700,21 @@ static void paint_box(YGNodeRef y, float ox, float oy)
     }
     for (size_t i = 0; i < YGNodeGetChildCount(y); i++)
     {
-        paint_box(YGNodeGetChild(y, i), x, yy);
+        YGNodeRef c = YGNodeGetChild(y, i);
+        if (clip)
+        {
+            /* Cull children entirely outside the clip: long scrolled lists stay cheap. */
+            float cx = x - sx + YGNodeLayoutGetLeft(c), cy = yy - sy + YGNodeLayoutGetTop(c);
+            if (cx >= x + w || cy >= yy + h || cx + YGNodeLayoutGetWidth(c) <= x || cy + YGNodeLayoutGetHeight(c) <= yy)
+            {
+                continue;
+            }
+        }
+        paint_box(c, x - sx, yy - sy);
+    }
+    if (b->scroll)
+    {
+        paint_indicator(b->owner, x + bl, yy + bt);
     }
     if (clip)
     {
@@ -644,6 +800,8 @@ bool nk_load_html(const char *html, size_t len)
     g_sheet.decl_count = g_base.decls;
     g_sheet.pool_used = g_base.pool;
     nk_dom_init(&g_dom);
+    scroll_reset_all();
+    g_tp.down = false;
     bool ok = nk_html_parse(&g_dom, html, len);
 
     /* <style> and <link rel=stylesheet> in document order, after UA + added CSS */
@@ -671,9 +829,13 @@ bool nk_load_html(const char *html, size_t len)
     nk_style_resolve(&g_dom, &g_sheet, g_ua_rules, NK_NODE_NONE, NK_NODE_NONE, g_style);
     nk_trace("load: parsed+styled");
     g_root = build_element(0);
+    g_laid_out = false;
     nk_trace("load: yoga tree built");
     return ok && g_root;
 }
+
+static box_t *box_of_node(nk_node_t n);
+static void box_page_pos(const box_t *b, float *ox, float *oy);
 
 /* Deepest element under (px,py): later siblings are on top. */
 static nk_node_t hit_box(YGNodeRef y, float ox, float oy, float px, float py)
@@ -686,13 +848,19 @@ static nk_node_t hit_box(YGNodeRef y, float ox, float oy, float px, float py)
     float x = ox + YGNodeLayoutGetLeft(y), yy = oy + YGNodeLayoutGetTop(y);
     float w = YGNodeLayoutGetWidth(y), h = YGNodeLayoutGetHeight(y);
     bool inside = px >= x && py >= yy && px < x + w && py < yy + h;
-    if (!inside && YGNodeStyleGetOverflow(y) == YGOverflowHidden)
+    if (!inside && YGNodeStyleGetOverflow(y) != YGOverflowVisible)
     {
         return NK_NODE_NONE;
     }
+    float sx = 0.0f, sy = 0.0f;
+    if (b->scroll)
+    {
+        sx = scroll_of(b->owner)->x;
+        sy = scroll_of(b->owner)->y;
+    }
     for (size_t i = YGNodeGetChildCount(y); i > 0; i--)
     {
-        nk_node_t r = hit_box(YGNodeGetChild(y, i - 1), x, yy, px, py);
+        nk_node_t r = hit_box(YGNodeGetChild(y, i - 1), x - sx, yy - sy, px, py);
         if (r != NK_NODE_NONE)
         {
             return r;
@@ -727,9 +895,7 @@ static void restyle(void)
     g_root = build_element(0);
     if (g_root)
     {
-        YGNodeStyleSetWidth(g_root, g_vw);
-        YGNodeStyleSetHeight(g_root, g_vh);
-        YGNodeCalculateLayout(g_root, g_vw, g_vh, YGDirectionLTR);
+        calc_layout();
     }
 }
 
@@ -745,8 +911,45 @@ static bool set_state(nk_node_t hover, nk_node_t active)
     return true;
 }
 
+/* Innermost scroll container at or above n whose content overflows, or NONE. */
+static nk_node_t scroller_of(nk_node_t n)
+{
+    for (; n != NK_NODE_NONE && n < g_dom.node_count; n = g_dom.nodes[n].parent)
+    {
+        const scroll_t *s = scroll_of(n);
+        if (s->on && ((s->ax && scroll_max_x(s) > 0.0f) || (s->ay && scroll_max_y(s) > 0.0f)))
+        {
+            return n;
+        }
+    }
+    return NK_NODE_NONE;
+}
+
+static void touch_cancel(void)
+{
+    g_tp.down = g_tp.armed = g_tp.dragging = false;
+    g_tp.node = g_tp.scroller = NK_NODE_NONE;
+}
+
 bool nk_pointer_move(float x, float y)
 {
+    if (g_touch && g_tp.down)
+    {
+        if (g_tp.dragging)
+        {
+            return scroll_drag_move(x, y);
+        }
+        float dx = x - g_tp.x, dy = y - g_tp.y;
+        if (g_tp.scroller == NK_NODE_NONE || dx * dx + dy * dy <= TOUCH_SLOP * TOUCH_SLOP)
+        {
+            return false;
+        }
+        /* Past the slop: it is a scroll. Cancel the press (no :active, no click). */
+        g_tp.dragging = true;
+        bool changed = set_state(NK_NODE_NONE, NK_NODE_NONE);
+        scroll_drag_begin(g_tp.scroller, g_tp.x, g_tp.y);
+        return scroll_drag_move(x, y) | changed;
+    }
     nk_node_t n = element_at(x, y);
     bool changed = set_state(n, g_active);
     return nk_js_pointer_move(n, x, y) | changed;
@@ -755,12 +958,39 @@ bool nk_pointer_move(float x, float y)
 bool nk_pointer_down(float x, float y)
 {
     nk_node_t n = element_at(x, y);
+    if (g_touch)
+    {
+        /* Touching stops momentum; :active waits until the touch rests (nk_tick). */
+        scroll_stop();
+        touch_cancel();
+        g_tp.down = true;
+        g_tp.x = x;
+        g_tp.y = y;
+        g_tp.ms = scroll_now_ms();
+        g_tp.node = n;
+        g_tp.scroller = scroller_of(n);
+        bool changed = set_state(n, NK_NODE_NONE);
+        return nk_js_pointer_down(n, x, y) | changed;
+    }
     bool changed = set_state(n, n);
     return nk_js_pointer_down(n, x, y) | changed;
 }
 
 bool nk_pointer_up(float x, float y)
 {
+    if (g_touch && g_tp.down)
+    {
+        bool dragged = g_tp.dragging;
+        nk_node_t pressed = g_tp.node;
+        touch_cancel();
+        if (dragged)
+        {
+            scroll_drag_end();
+            return true;
+        }
+        /* A tap released before :active showed still clicks. */
+        g_active = pressed;
+    }
     nk_node_t down = action_node(g_active);
     nk_node_t up = action_node(element_at(x, y));
     nk_node_t pressed = g_active, at = element_at(x, y);
@@ -774,7 +1004,83 @@ bool nk_pointer_up(float x, float y)
 
 bool nk_pointer_leave(void)
 {
+    if (g_tp.dragging)
+    {
+        scroll_drag_end();
+    }
+    touch_cancel();
     return set_state(NK_NODE_NONE, NK_NODE_NONE);
+}
+
+bool nk_wheel(float x, float y, float dx, float dy)
+{
+    scroll_stop();
+    /* Innermost container that can still move that way; at an edge the wheel chains outward. */
+    for (nk_node_t n = element_at(x, y); n != NK_NODE_NONE && n < g_dom.node_count; n = g_dom.nodes[n].parent)
+    {
+        const scroll_t *s = scroll_of(n);
+        if (s->on && scroll_set(n, s->x + (s->ax ? dx : 0.0f), s->y + (s->ay ? dy : 0.0f)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void nk_set_touch_input(bool on)
+{
+    g_touch = on;
+    touch_cancel();
+}
+
+bool nk_tick(double t)
+{
+    bool anim = scroll_tick(t);
+    if (g_touch && g_tp.down && !g_tp.armed && !g_tp.dragging)
+    {
+        if (scroll_now_ms() - g_tp.ms >= TOUCH_ARM_MS)
+        {
+            g_tp.armed = true;
+            set_state(g_tp.node, g_tp.node);
+        }
+        anim = true;    /* redraw this frame (armed) or keep waiting */
+    }
+    return anim;
+}
+
+int nk_scrollable_at(float x, float y)
+{
+    nk_node_t n = scroller_of(element_at(x, y));
+    return n == NK_NODE_NONE ? -1 : (int)n;
+}
+
+bool nk_scroll_info(int h, nk_rect_t *viewport, float *content_w, float *content_h, float *off_x, float *off_y)
+{
+    const scroll_t *s = h >= 0 ? scroll_of((nk_node_t)h) : NULL;
+    box_t *b = s && s->on ? box_of_node((nk_node_t)h) : NULL;
+    if (!b)
+    {
+        return false;
+    }
+    float x, y;
+    box_page_pos(b, &x, &y);
+    if (viewport)
+    {
+        viewport->x = x + YGNodeLayoutGetBorder(b->y, YGEdgeLeft);
+        viewport->y = y + YGNodeLayoutGetBorder(b->y, YGEdgeTop);
+        viewport->w = s->vw;
+        viewport->h = s->vh;
+    }
+    if (content_w) { *content_w = s->cw; }
+    if (content_h) { *content_h = s->ch; }
+    if (off_x) { *off_x = s->x; }
+    if (off_y) { *off_y = s->y; }
+    return true;
+}
+
+bool nk_scroll_set(int h, float off_x, float off_y)
+{
+    return h >= 0 && scroll_set_raw((nk_node_t)h, off_x, off_y);
 }
 
 nk_dom_t *nk_layout_dom(void)
@@ -782,11 +1088,37 @@ nk_dom_t *nk_layout_dom(void)
     return &g_dom;
 }
 
+void nk_layout_gc(bool full)
+{
+    static uint8_t keep[NK_DOM_MAX_NODES];
+    memset(keep, 0, sizeof keep);
+    nk_js_gc_roots(keep, full);
+    nk_node_t held[4] = { g_hover, g_active, g_tp.node, g_tp.scroller };
+    for (int i = 0; i < 4; i++)
+    {
+        if (held[i] < NK_DOM_MAX_NODES) { keep[held[i]] = 1; }
+    }
+    if (nk_dom_gc(&g_dom, keep))
+    {
+        for (nk_node_t n = 0; n < g_dom.node_count; n++)
+        {
+            if (g_dom.nodes[n].tag == NK_TAG_FREE) { scroll_reset(n); }
+        }
+    }
+}
+
 bool nk_layout_refresh(void)
 {
     if (!nk_js_take_dirty())
     {
         return false;
+    }
+    /* Reclaim detached nodes once the document is half full (nodes, attributes or strings). */
+    uint32_t live = g_dom.node_count - g_dom.free_count;
+    if (nk_js_gc_wanted() && (live > NK_DOM_MAX_NODES / 2 || g_dom.attr_count > NK_DOM_MAX_ATTRS / 2 ||
+                              g_dom.pool_used > NK_DOM_POOL_SIZE / 2))
+    {
+        nk_layout_gc(true);
     }
     restyle();
     return true;
@@ -829,6 +1161,26 @@ static box_t *box_of_node(nk_node_t n)
     return NULL;
 }
 
+/* Border-box origin of a box in page units, including ancestors' scroll offsets. */
+static void box_page_pos(const box_t *b, float *ox, float *oy)
+{
+    float x = 0, y = 0;
+    for (YGNodeRef q = b->y; q; q = YGNodeGetParent(q))
+    {
+        x += YGNodeLayoutGetLeft(q);
+        y += YGNodeLayoutGetTop(q);
+        YGNodeRef p = YGNodeGetParent(q);
+        const box_t *pb = p ? YGNodeGetContext(p) : NULL;
+        if (pb && pb->scroll)
+        {
+            x -= scroll_of(pb->owner)->x;
+            y -= scroll_of(pb->owner)->y;
+        }
+    }
+    *ox = x;
+    *oy = y;
+}
+
 static nk_node_t canvas_by_id(const char *id)
 {
     for (nk_node_t n = 0; n < g_dom.node_count; n++)
@@ -849,12 +1201,8 @@ bool nk_canvas_rect(const char *id, nk_rect_t *out)
     {
         return false;
     }
-    float x = 0, y = 0;
-    for (YGNodeRef q = b->y; q; q = YGNodeGetParent(q))
-    {
-        x += YGNodeLayoutGetLeft(q);
-        y += YGNodeLayoutGetTop(q);
-    }
+    float x, y;
+    box_page_pos(b, &x, &y);
     float bl = YGNodeLayoutGetBorder(b->y, YGEdgeLeft), bt = YGNodeLayoutGetBorder(b->y, YGEdgeTop);
     out->x = x + bl;
     out->y = y + bt;
@@ -929,15 +1277,15 @@ bool nk_load_resource(const char *name)
 
 void nk_layout(float width, float height)
 {
-    if (!g_root)
+    /* Hosts call this every frame: unchanged size and tree means nothing to do (scrolling only
+       moves offsets, and a native scroll view's overscroll must not be clamped here). */
+    if (!g_root || (g_laid_out && width == g_vw && height == g_vh))
     {
         return;
     }
     g_vw = width;
     g_vh = height;
-    YGNodeStyleSetWidth(g_root, width);
-    YGNodeStyleSetHeight(g_root, height);
-    YGNodeCalculateLayout(g_root, width, height, YGDirectionLTR);
+    calc_layout();
 }
 
 void nk_paint(void)

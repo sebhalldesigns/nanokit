@@ -14,10 +14,11 @@ Rule: everything here must render the same in a real browser. Anything not liste
 - Layout is flexbox only (Yoga). `display: block` = column flex container, stretch; no margin collapsing, no floats, no grid, no `position` (v0).
   `display`: `block | flex | none`. `flex-direction`, `flex-wrap`, `flex-grow`, `flex-shrink`, `flex-basis`, `flex` (shorthand), `justify-content`, `align-items`, `align-self`, `gap`/`row-gap`/`column-gap`.
 - Box: `width`, `height`, `min-/max-width/height`, `margin*`, `padding*`, `border` (`<width> solid <color>`), `border-width/-color`, `border-radius` (single value), `box-sizing: border-box` is always on (document it in app CSS too!).
-- Paint: `background-color`, `color`, `opacity` (later), `overflow: hidden|visible`.
+- Paint: `background-color`, `color`, `opacity` (later), `overflow`/`overflow-x`/`overflow-y`: `visible | hidden | auto | scroll`.
+- Scrolling: `auto` and `scroll` behave the same (overlay scrollbar shown only while scrolling, never takes layout space). A `visible` axis next to a non-visible one computes to `auto`, as in CSS. Children of a scroll container do not shrink (flex-shrink defaults to 0 there, matching what min-size:auto gives in browsers). No rubber-banding on desktop; offsets clamp to [0, content - viewport].
 - Text: `font-size`, `font-weight` (normal|bold), `line-height`, `text-align`. One font family for now (bundled), `font-family` ignored.
 - Units: `px`, `%`, `rem`, `em`, unitless numbers (flex, line-height), `auto`. Colours: `#rgb #rrggbb #rrggbbaa rgb() rgba()` and a few names. `var()`/custom properties: planned, not v0.
 - Built-in UA stylesheet gives `button` default padding/border/background/hover; page CSS overrides it.
 
-## JS (later)
-QuickJS-ng on desktop, browser on web. App code uses only: `getElementById, querySelector(All), textContent, classList, style, addEventListener, createElement, appendChild, remove` and a thin `nanokit.call()` bridge.
+## JS
+QuickJS-ng on desktop, browser on web. App code uses only: `getElementById, querySelector(All), textContent, classList, style, attributes, addEventListener`, tree building (`createElement, appendChild, insertBefore, removeChild, remove, children, firstElementChild, innerHTML =`), `scrollTop/scrollLeft` and a thin `nanokit.call()` bridge. Full list in [app-guide.md](app-guide.md).

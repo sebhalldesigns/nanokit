@@ -20,6 +20,7 @@
 #include <layout/layout.h>
 #include <css/css.h>
 #include <style/style.h>
+#include <scroll/scroll.h>
 
 #include <quickjs.h>
 
@@ -47,10 +48,26 @@ static const char prelude[] = JS_SRC(
 (function(){
 const N = __nk;
 const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click'];
-const STYLE_PROPS = ['display','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','lineHeight','textAlign'];
-let els = [];
+const STYLE_PROPS = ['display','overflowX','overflowY','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','lineHeight','textAlign'];
+let els = new Map();
+let weak = new Map();
 let subs = new Map();
-const wrap = (id) => (id < 0 ? null : (els[id] || (els[id] = new Element(id))));
+const reg = new FinalizationRegistry((id) => { const r = weak.get(id); if (r && r.deref() === undefined) weak.delete(id); N.unpin(id); });
+const wrap = (id) => {
+  if (id < 0) return null;
+  let e = els.get(id);
+  if (e) return e;
+  const r = weak.get(id);
+  e = r && r.deref();
+  if (e) { if (N.attached(id)) { weak.delete(id); els.set(id, e); } return e; }
+  e = new Element(id);
+  els.set(id, e);
+  N.pin(id);
+  reg.register(e, id);
+  return e;
+};
+const promote = () => { for (const [id, r] of weak) { const e = r.deref(); if (e && N.attached(id)) { weak.delete(id); els.set(id, e); } } };
+const isEl = (c) => { if (!(c instanceof Element)) throw new TypeError('parameter is not an Element'); return c; };
 const words = (s) => (s || '').split(' ').filter(Boolean);
 const hyphen = (n) => n.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 
@@ -84,6 +101,30 @@ class Element {
   get textContent() { return N.getText(this._id); }
   set textContent(v) { N.setText(this._id, String(v)); }
   get parentElement() { return wrap(N.parent(this._id)); }
+  get parentNode() { return wrap(N.parentRaw(this._id)); }
+  get isConnected() { return N.attached(this._id); }
+  get children() { return N.children(this._id).map(wrap); }
+  get childElementCount() { return N.children(this._id).length; }
+  get firstElementChild() { const c = N.children(this._id); return c.length ? wrap(c[0]) : null; }
+  get lastElementChild() { const c = N.children(this._id); return c.length ? wrap(c[c.length - 1]) : null; }
+  get nextElementSibling() { const p = N.parentRaw(this._id); if (p < 0) return null; const c = N.children(p); const i = c.indexOf(this._id); return i + 1 < c.length ? wrap(c[i + 1]) : null; }
+  get previousElementSibling() { const p = N.parentRaw(this._id); if (p < 0) return null; const c = N.children(p); const i = c.indexOf(this._id); return i > 0 ? wrap(c[i - 1]) : null; }
+  appendChild(c) { N.insert(this._id, isEl(c)._id, -1); promote(); return c; }
+  insertBefore(c, r) { N.insert(this._id, isEl(c)._id, r ? isEl(r)._id : -1); promote(); return c; }
+  append(...cs) { for (const c of cs) this.appendChild(c); }
+  removeChild(c) { if (N.parentRaw(isEl(c)._id) !== this._id) throw new Error('removeChild: the node is not a child of this element'); N.remove(c._id); return c; }
+  remove() { N.remove(this._id); }
+  replaceChildren(...cs) { N.setHTML(this._id, ''); for (const c of cs) this.appendChild(c); }
+  set innerHTML(v) { N.setHTML(this._id, String(v)); }
+  contains(o) { for (let e = o; e; e = e.parentNode) { if (e === this) return true; } return false; }
+  get scrollLeft() { return N.scroll(this._id, 0); }
+  set scrollLeft(v) { N.setScroll(this._id, 0, Number(v) || 0); }
+  get scrollTop() { return N.scroll(this._id, 1); }
+  set scrollTop(v) { N.setScroll(this._id, 1, Number(v) || 0); }
+  get scrollWidth() { return N.scroll(this._id, 2); }
+  get scrollHeight() { return N.scroll(this._id, 3); }
+  get clientWidth() { return N.scroll(this._id, 4); }
+  get clientHeight() { return N.scroll(this._id, 5); }
   get classList() { return this._cl || (this._cl = new ClassList(this)); }
   get style() { return this._st || (this._st = new CSSStyle(this)); }
   getAttribute(n) { return N.getAttr(this._id, String(n).toLowerCase()); }
@@ -105,6 +146,7 @@ class Element {
 globalThis.document = {
   get body() { return wrap(0); },
   get documentElement() { return wrap(0); },
+  createElement(t) { return wrap(N.create(String(t).toLowerCase())); },
   getElementById(id) { return wrap(N.query('#' + id, false, 0)); },
   querySelector(s) { return wrap(N.query(String(s), false, 0)); },
   querySelectorAll(s) { return N.query(String(s), true, 0).map(wrap); },
@@ -132,6 +174,11 @@ globalThis.__emit = (ev, json) => {
   if (!a) return;
   const v = json == null ? undefined : JSON.parse(json);
   for (const f of a.slice()) { try { f(v); } catch (e) { console.error(e); } }
+};
+
+globalThis.__sweep = () => {
+  for (const [id, e] of els) { if (id !== 0 && !N.attached(id)) { els.delete(id); weak.set(id, new WeakRef(e)); } }
+  promote();
 };
 
 globalThis.__dispatch = (ti, id, x, y) => {
@@ -172,6 +219,8 @@ static js_command_t g_cmd[JS_MAX_COMMANDS];
 static int g_cmd_count;
 static nk_sheet_t g_scratch;    /* selectors for querySelector are parsed into this */
 static char g_text[JS_TEXT_MAX];
+static uint16_t g_pin[NK_DOM_MAX_NODES];   /* live JS wrappers per node */
+static uint32_t g_detached;                 /* detach operations since the last node GC */
 
 /***************************************************************
 ** MARK: STATIC FUNCTION DEFS
@@ -185,7 +234,7 @@ static nk_dom_t *dom(void)
 static bool js_id(JSContext *ctx, JSValueConst v, nk_node_t *out)
 {
     int32_t i;
-    if (JS_ToInt32(ctx, &i, v) || i < 0 || (uint32_t)i >= dom()->node_count)
+    if (JS_ToInt32(ctx, &i, v) || i < 0 || (uint32_t)i >= dom()->node_count || dom()->nodes[i].tag == NK_TAG_FREE)
     {
         return false;
     }
@@ -223,38 +272,6 @@ static bool is_element(nk_tag_t t)
     return t == NK_TAG_DIV || t == NK_TAG_P || t == NK_TAG_SPAN || t == NK_TAG_BUTTON || t == NK_TAG_CANVAS || t == NK_TAG_UNKNOWN;
 }
 
-/* True if `n` is reachable from the root, i.e. not detached by a textContent replacement. */
-static bool attached(nk_node_t n)
-{
-    const nk_dom_t *d = dom();
-    while (n != 0)
-    {
-        if (n >= d->node_count)
-        {
-            return false;
-        }
-        n = d->nodes[n].parent;
-        if (n == NK_NODE_NONE)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool inside(nk_node_t n, nk_node_t root)
-{
-    const nk_dom_t *d = dom();
-    for (n = d->nodes[n].parent; n != NK_NODE_NONE && n < d->node_count; n = d->nodes[n].parent)
-    {
-        if (n == root)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* __nk.query(selector, all, rootId): all ? [ids] : id | -1 */
 static JSValue nat_query(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
@@ -281,9 +298,10 @@ static JSValue nat_query(JSContext *ctx, JSValueConst self, int argc, JSValueCon
         memcpy(buf + len, "{}", 3);
         g_scratch.rule_count = g_scratch.selector_count = g_scratch.decl_count = g_scratch.pool_used = 0;
         nk_css_parse(&g_scratch, buf, len + 2);
-        for (nk_node_t n = 1; n < d->node_count; n++)
+        /* Descendants of root in document order. */
+        for (nk_node_t n = nk_dom_next(d, root, root); n != NK_NODE_NONE; n = nk_dom_next(d, n, root))
         {
-            if (!is_element(d->nodes[n].tag) || (root != 0 && !inside(n, root)))
+            if (!is_element(d->nodes[n].tag))
             {
                 continue;
             }
@@ -291,15 +309,12 @@ static JSValue nat_query(JSContext *ctx, JSValueConst self, int argc, JSValueCon
             {
                 if (nk_style_selector_match(d, &g_scratch, &g_scratch.selectors[s], n))
                 {
-                    if (attached(n))
+                    if (all)
                     {
-                        if (all)
-                        {
-                            JS_DefinePropertyValueUint32(ctx, arr, found, JS_NewInt32(ctx, (int32_t)n), JS_PROP_C_W_E);
-                        }
-                        found++;
-                        first = first < 0 ? (int32_t)n : first;
+                        JS_DefinePropertyValueUint32(ctx, arr, found, JS_NewInt32(ctx, (int32_t)n), JS_PROP_C_W_E);
                     }
+                    found++;
+                    first = first < 0 ? (int32_t)n : first;
                     break;
                 }
             }
@@ -315,7 +330,7 @@ static JSValue nat_query(JSContext *ctx, JSValueConst self, int argc, JSValueCon
 
 static JSValue nat_tag(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
-    static const char *const names[] = { "#root", "DIV", "P", "SPAN", "BUTTON", "STYLE", "LINK", "#text", "DIV", "SCRIPT" };
+    static const char *const names[] = { "#root", "DIV", "P", "SPAN", "BUTTON", "STYLE", "LINK", "#text", "DIV", "SCRIPT", "CANVAS", "#free" };
     nk_node_t n;
     (void)self; (void)argc;
     if (!js_id(ctx, argv[0], &n))
@@ -380,7 +395,12 @@ static JSValue nat_set_text(JSContext *ctx, JSValueConst self, int argc, JSValue
     nk_node_t n;
     (void)self; (void)argc;
     const char *s = JS_ToCString(ctx, argv[1]);
-    bool ok = s && js_id(ctx, argv[0], &n) && nk_dom_set_text(dom(), n, s);
+    bool ok = s && js_id(ctx, argv[0], &n);
+    if (ok)
+    {
+        g_detached++;
+        ok = nk_dom_set_text(dom(), n, s) || (nk_layout_gc(false), nk_dom_set_text(dom(), n, s));
+    }
     JS_FreeCString(ctx, s);
     if (!ok)
     {
@@ -407,7 +427,8 @@ static JSValue nat_set_attr(JSContext *ctx, JSValueConst self, int argc, JSValue
     (void)self; (void)argc;
     const char *name = JS_ToCString(ctx, argv[1]);
     const char *v = JS_IsNull(argv[2]) ? NULL : JS_ToCString(ctx, argv[2]);
-    bool ok = name && js_id(ctx, argv[0], &n) && nk_dom_set_attr(dom(), n, name, v);
+    bool ok = name && js_id(ctx, argv[0], &n);
+    ok = ok && (nk_dom_set_attr(dom(), n, name, v) || (nk_layout_gc(false), nk_dom_set_attr(dom(), n, name, v)));
     JS_FreeCString(ctx, name);
     JS_FreeCString(ctx, v);
     if (!ok)
@@ -415,6 +436,177 @@ static JSValue nat_set_attr(JSContext *ctx, JSValueConst self, int argc, JSValue
         return JS_ThrowInternalError(ctx, "setAttribute: document capacity exceeded");
     }
     g_dirty = true;
+    return JS_UNDEFINED;
+}
+
+/* __nk.create(tagName) -> id of a new detached element */
+static JSValue nat_create(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc;
+    const char *t = JS_ToCString(ctx, argv[0]);
+    nk_node_t n = NK_NODE_NONE;
+    nk_tag_t tag = t ? nk_dom_tag_for_name(t) : NK_TAG_UNKNOWN;
+    JS_FreeCString(ctx, t);
+    if (!nk_dom_create(dom(), tag, &n))
+    {
+        nk_layout_gc(false);
+        if (!nk_dom_create(dom(), tag, &n))
+        {
+            return JS_ThrowInternalError(ctx, "createElement: document capacity exceeded");
+        }
+    }
+    return JS_NewInt32(ctx, (int32_t)n);
+}
+
+/* __nk.insert(parent, child, ref | -1) */
+static JSValue nat_insert(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t p, c, r = NK_NODE_NONE;
+    int32_t ri = -1;
+    (void)self; (void)argc;
+    JS_ToInt32(ctx, &ri, argv[2]);
+    if (!js_id(ctx, argv[0], &p) || !js_id(ctx, argv[1], &c) || (ri >= 0 && !js_id(ctx, argv[2], &r)) ||
+        !nk_dom_insert(dom(), p, c, r))
+    {
+        return JS_ThrowTypeError(ctx, "insert: invalid hierarchy (cycle, or reference node is not a child)");
+    }
+    g_dirty = true;
+    return JS_UNDEFINED;
+}
+
+static JSValue nat_remove(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    (void)self; (void)argc;
+    if (js_id(ctx, argv[0], &n) && n != 0 && dom()->nodes[n].parent != NK_NODE_NONE)
+    {
+        nk_dom_detach(dom(), n);
+        g_detached++;
+        g_dirty = true;
+    }
+    return JS_UNDEFINED;
+}
+
+/* __nk.children(id) -> [element ids] */
+static JSValue nat_children(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    (void)self; (void)argc;
+    JSValue arr = JS_NewArray(ctx);
+    if (!js_id(ctx, argv[0], &n))
+    {
+        return arr;
+    }
+    const nk_dom_t *d = dom();
+    uint32_t i = 0;
+    for (nk_node_t c = d->nodes[n].first_child; c != NK_NODE_NONE; c = d->nodes[c].next_sibling)
+    {
+        if (is_element(d->nodes[c].tag))
+        {
+            JS_DefinePropertyValueUint32(ctx, arr, i++, JS_NewInt32(ctx, (int32_t)c), JS_PROP_C_W_E);
+        }
+    }
+    return arr;
+}
+
+/* __nk.setHTML(id, html): innerHTML setter */
+static JSValue nat_set_html(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    size_t len;
+    (void)self; (void)argc;
+    const char *h = JS_ToCStringLen(ctx, &len, argv[1]);
+    bool ok = h && js_id(ctx, argv[0], &n);
+    if (ok)
+    {
+        g_detached++;
+        ok = nk_dom_set_html(dom(), n, h, len);
+        if (!ok)
+        {
+            /* Out of room: reclaim the old children (and other garbage), then retry from clean. */
+            nk_layout_gc(false);
+            ok = nk_dom_set_html(dom(), n, h, len);
+        }
+    }
+    JS_FreeCString(ctx, h);
+    g_dirty = true;
+    if (!ok)
+    {
+        return JS_ThrowInternalError(ctx, "innerHTML: document capacity exceeded");
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue nat_parent_raw(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    (void)self; (void)argc;
+    nk_node_t p = js_id(ctx, argv[0], &n) ? dom()->nodes[n].parent : NK_NODE_NONE;
+    return JS_NewInt32(ctx, p == NK_NODE_NONE ? -1 : (int32_t)p);
+}
+
+static JSValue nat_attached(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    (void)self; (void)argc;
+    return JS_NewBool(ctx, js_id(ctx, argv[0], &n) && nk_dom_attached(dom(), n));
+}
+
+static JSValue nat_pin(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    int32_t i;
+    (void)self; (void)argc;
+    if (!JS_ToInt32(ctx, &i, argv[0]) && i >= 0 && i < NK_DOM_MAX_NODES)
+    {
+        g_pin[i]++;
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue nat_unpin(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    int32_t i;
+    (void)self; (void)argc;
+    if (!JS_ToInt32(ctx, &i, argv[0]) && i >= 0 && i < NK_DOM_MAX_NODES && g_pin[i])
+    {
+        g_pin[i]--;
+    }
+    return JS_UNDEFINED;
+}
+
+/* __nk.scroll(id, k): k = 0 scrollLeft, 1 scrollTop, 2 scrollWidth, 3 scrollHeight, 4 clientWidth, 5 clientHeight.
+   Sizes are from the last layout (DOM edits since then are not reflected yet). */
+static JSValue nat_scroll(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    int32_t k = 0;
+    (void)self; (void)argc;
+    JS_ToInt32(ctx, &k, argv[1]);
+    const scroll_t *s = js_id(ctx, argv[0], &n) ? scroll_of(n) : NULL;
+    if (!s)
+    {
+        return JS_NewInt32(ctx, 0);
+    }
+    float v[6] = { s->x, s->y, s->cw, s->ch, s->vw, s->vh };
+    return JS_NewFloat64(ctx, (k >= 0 && k < 6) ? v[k] : 0.0f);
+}
+
+/* __nk.setScroll(id, axis, v): stored as is, clamped at the next layout (which this schedules). */
+static JSValue nat_set_scroll(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    int32_t k = 0;
+    double v = 0.0;
+    (void)self; (void)argc;
+    JS_ToInt32(ctx, &k, argv[1]);
+    JS_ToFloat64(ctx, &v, argv[2]);
+    scroll_t *s = js_id(ctx, argv[0], &n) ? scroll_of(n) : NULL;
+    if (s)
+    {
+        if (k == 0) { s->x = (float)(v < 0.0 ? 0.0 : v); }
+        else { s->y = (float)(v < 0.0 ? 0.0 : v); }
+        g_dirty = true;
+    }
     return JS_UNDEFINED;
 }
 
@@ -483,6 +675,8 @@ static void js_shutdown(void)
     g_ctx = NULL;
     g_rt = NULL;
     memset(g_listen, 0, sizeof g_listen);
+    memset(g_pin, 0, sizeof g_pin);
+    g_detached = 0;
 }
 
 static bool eval_src(const char *src, size_t len, const char *name)
@@ -560,6 +754,10 @@ bool nk_js_init(void)
         { "getText", nat_get_text, 1 }, { "setText", nat_set_text, 2 },
         { "getAttr", nat_get_attr, 2 }, { "setAttr", nat_set_attr, 3 },
         { "listen", nat_listen, 1 }, { "log", nat_log, 2 }, { "call", nat_call, 2 },
+        { "create", nat_create, 1 }, { "insert", nat_insert, 3 }, { "remove", nat_remove, 1 },
+        { "children", nat_children, 1 }, { "setHTML", nat_set_html, 2 }, { "parentRaw", nat_parent_raw, 1 },
+        { "attached", nat_attached, 1 }, { "pin", nat_pin, 1 }, { "unpin", nat_unpin, 1 },
+        { "scroll", nat_scroll, 2 }, { "setScroll", nat_set_scroll, 3 },
     };
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue nk = JS_NewObject(g_ctx);
@@ -649,7 +847,9 @@ void nk_js_run_page_scripts(void)
 {
     const nk_dom_t *d = dom();
     uint32_t inline_no = 0;
-    for (nk_node_t n = 1; n < d->node_count; n++)
+    /* Only the parsed document's scripts: nodes created by them (innerHTML) never run. */
+    uint32_t count = d->node_count;
+    for (nk_node_t n = 1; n < count; n++)
     {
         if (d->nodes[n].tag != NK_TAG_SCRIPT)
         {
@@ -723,4 +923,40 @@ bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y)
         dispatch(EV_CLICK, common_ancestor(pressed, at), x, y);
     }
     return nk_layout_refresh();
+}
+
+bool nk_js_gc_wanted(void)
+{
+    return g_detached > 0;
+}
+
+void nk_js_gc_roots(uint8_t *keep, bool full)
+{
+    if (!g_ctx)
+    {
+        return;
+    }
+    if (full)
+    {
+        /* Wrappers of detached nodes become weak; the JS GC then finalizes the unreachable ones,
+           whose FinalizationRegistry callbacks unpin their nodes. */
+        JSValue global = JS_GetGlobalObject(g_ctx);
+        JSValue sweep = JS_GetPropertyStr(g_ctx, global, "__sweep");
+        JSValue r = JS_Call(g_ctx, sweep, JS_UNDEFINED, 0, NULL);
+        if (JS_IsException(r))
+        {
+            report_exception(g_ctx);
+        }
+        JS_FreeValue(g_ctx, r);
+        JS_FreeValue(g_ctx, sweep);
+        JS_FreeValue(g_ctx, global);
+        run_jobs();
+        JS_RunGC(g_rt);
+        run_jobs();
+        g_detached = 0;
+    }
+    for (uint32_t i = 0; i < NK_DOM_MAX_NODES; i++)
+    {
+        keep[i] = g_pin[i] ? 1 : 0;
+    }
 }

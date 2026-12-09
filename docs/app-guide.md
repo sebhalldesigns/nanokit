@@ -54,6 +54,9 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 - Native: `build\win-clangcl\bin\nk_demo.exe --page list.html` (add `--touch` to drag-scroll with the mouse, with momentum)
 - Headless: `nk_demo --shot out.bmp --size 600x500 --page list.html --wheel 300,300,1500 --click 300,200` (`--wheel X,Y,DY` scrolls by DY page units; `--drag X,Y,DY` with `--touch` drags)
 
+## Safe area (iOS)
+On iOS the page covers the whole screen (like `viewport-fit=cover` on the web), so backgrounds run under the status bar and home indicator. The host sends the insets in points as an event, on load and whenever they change: `nanokit.on('safearea', function (i) { ... })` with `i = {top, right, bottom, left}`. Pad your header and bottom bar with them, e.g. `tabbar.style.paddingBottom = Math.max(12, i.bottom) + 'px'`. Desktop hosts don't send it, so default to zero insets.
+
 ## Viewport (`<canvas>`)
 `examples/pages/viewport.html` has a `<canvas id="view">`. nanokit lays it out like any box (border, radius, flex); the host renders into it and hands back a texture: `nk_canvas_rect("view", &r)` for the size, render offscreen with WebGPU, wrap the view with `nvg_wgpu_wrap_view`, then `nk_canvas_set_image("view", img)` (see `examples/cube.c`, a spinning MSAA cube). On the web `examples/pages/cube.js` draws the same cube into the real canvas with WebGPU (skipped where `navigator.gpu` is absent, i.e. on nanokit).
 - Native: `build\win-clangcl\bin\nk_demo.exe --page viewport.html` (renders continuously while the page has a canvas; drag on the cube to orbit)

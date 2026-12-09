@@ -29,6 +29,7 @@
 #include <render/gpu.h>
 #include <render/nvg_wgpu.h>
 #include "nk_host_ios.h"
+#include "nk_scroll_ios.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -37,7 +38,6 @@
 ***************************************************************/
 
 #define HOST_MAX_TAPS 16
-#define HOST_EDGE 0.5f /* page strip (points) stretched over each unsafe edge */
 
 /* Generated per app by nanokit_add_app (nk_embed_resources + an entry-page stub). */
 extern const nk_resource_t app_res[];
@@ -55,7 +55,7 @@ typedef struct host_s
     NVGcontext *vg;
     const nk_app_def_t *app;
     nk_app_gpu_t ag;
-    SDL_Rect safe;      /* page rect inside the window, points */
+    SDL_Rect safe;      /* safe area inside the window, points (sent to the page as insets) */
     bool dirty;         /* something changed: render on the next display tick */
     bool animating;     /* the app's frame hook asked for continuous rendering */
     bool background;    /* app not visible: never touch the GPU surface */
@@ -76,6 +76,12 @@ static float g_page_x, g_page_y; /* page origin in window points (safe-area top-
 ** MARK: STATIC FUNCTION DEFS
 ***************************************************************/
 
+static void scroll_redraw(void *user)
+{
+    (void)user;
+    g_host.dirty = true;
+}
+
 static void update_safe_area(host_t *h)
 {
     SDL_Rect s;
@@ -84,24 +90,18 @@ static void update_safe_area(host_t *h)
         s.x = 0; s.y = 0;
         SDL_GetWindowSize(h->win, &s.w, &s.h);
     }
+    if (s.x == h->safe.x && s.y == h->safe.y && s.w == h->safe.w && s.h == h->safe.h) return;
     h->safe = s;
-    g_page_x = (float)s.x;
-    g_page_y = (float)s.y;
-}
-
-/* Paint the page once more, scissored to an unsafe edge band, with the page's outermost strip
-   (HOST_EDGE points) stretched across the band: the header and tab bar backgrounds then run
-   under the status bar and home indicator, like a native app, whatever colours the page uses. */
-static void paint_edge(float bx, float by, float bw, float bh, float tx, float ty, float sx, float sy, float ox, float oy)
-{
-    if (bw <= 0 || bh <= 0) return;
-    nvgSave(g_host.vg);
-    nvgScissor(g_host.vg, bx, by, bw, bh);
-    nvgTranslate(g_host.vg, tx, ty);
-    nvgScale(g_host.vg, sx, sy);
-    nvgTranslate(g_host.vg, ox, oy);
-    nk_paint();
-    nvgRestore(g_host.vg);
+    /* Page coordinates are window points: the page covers the whole screen. */
+    g_page_x = 0;
+    g_page_y = 0;
+    nk_scroll_ios_set_page_origin(0, 0);
+    int ww, wh;
+    SDL_GetWindowSize(h->win, &ww, &wh);
+    char json[128];
+    snprintf(json, sizeof(json), "{\"top\":%d,\"right\":%d,\"bottom\":%d,\"left\":%d}",
+             s.y, ww - (s.x + s.w), wh - (s.y + s.h), s.x);
+    if (nk_js_emit("safearea", json)) { h->dirty = true; }
 }
 
 static void frame(host_t *h)
@@ -112,21 +112,17 @@ static void frame(host_t *h)
     update_safe_area(h);
     float dpr = SDL_GetWindowPixelDensity(h->win);
     float vw = h->gpu.width / dpr, vh = h->gpu.height / dpr;
-    float sx = (float)h->safe.x, sy = (float)h->safe.y, sw = (float)h->safe.w, sh = (float)h->safe.h;
-    float top = sy, bottom = vh - (sy + sh), left = sx, right = vw - (sx + sw);
     nvg_wgpu_set_target(h->vg, v, h->gpu.width, h->gpu.height, clear);
     nvgBeginFrame(h->vg, vw, vh, dpr);
-    nk_layout(sw, sh);
-    h->animating = h->app->frame && h->app->frame(&h->ag, dpr, (double)SDL_GetTicks() / 1000.0, h->app->user_data);
-
-    nvgSave(h->vg);
-    nvgTranslate(h->vg, sx, sy);
+    /* The page fills the whole screen, like a web page with viewport-fit=cover; it pads itself
+       using the insets from the "safearea" event, so its backgrounds run under the status bar and
+       home indicator. */
+    nk_layout(vw, vh);
+    double t = (double)SDL_GetTicks() / 1000.0;
+    h->animating = h->app->frame && h->app->frame(&h->ag, dpr, t, h->app->user_data);
+    /* Scroll indicator fade (and nanokit's own momentum, unused on iOS: UIKit drives touch scrolling). */
+    h->animating |= nk_tick(t);
     nk_paint();
-    nvgRestore(h->vg);
-    paint_edge(0, 0, vw, top, sx, 0, 1, top / HOST_EDGE, 0, 0);
-    paint_edge(0, sy + sh, vw, bottom, sx, sy + sh, 1, bottom / HOST_EDGE, 0, -(sh - HOST_EDGE));
-    paint_edge(0, 0, left, vh, 0, sy, left / HOST_EDGE, 1, 0, 0);
-    paint_edge(sx + sw, 0, right, vh, sx + sw, sy, right / HOST_EDGE, 1, -(sw - HOST_EDGE), 0);
 
     nvgEndFrame(h->vg);
     nk_gpu_end_frame(&h->gpu);
@@ -220,6 +216,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         SDL_Log("load failed: %s", nk_app_entry);
         return SDL_APP_FAILURE;
     }
+    /* Touch scrolling: a hidden UIScrollView's pan recognizer on the UIWindow drives nanokit's
+       scroll offsets (native deceleration, rubber band, tap-vs-scroll cancellation). */
+    void *uiwindow = SDL_GetPointerProperty(SDL_GetWindowProperties(h->win), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
+    if (uiwindow) { nk_scroll_ios_init(uiwindow, scroll_redraw, NULL); }
     update_safe_area(h);
     h->dirty = true;
     nk_trace("ios host ready");

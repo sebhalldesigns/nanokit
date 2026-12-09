@@ -8,8 +8,9 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 - `style.css`, `main.js` – split by feature later (`panels.css`, ...). No build step, no bundler, no framework, no npm.
 
 ## HTML rules
-- Only `div p span button` (+ text). Use classes for everything; ids only for JS hooks.
-- No `<img>`, `<input>`, `<svg>`, `<canvas>` yet (viewport element and icons are planned; use a placeholder `div.viewport`).
+- Only `div p span button input textarea` (+ text). Use classes for everything; ids only for JS hooks.
+- No `<img>`, `<svg>`, `<select>`, checkbox/radio inputs yet (`<canvas>` is a host-rendered viewport, see below).
+- Text fields: `<input type="text|password" value="..." placeholder="...">` and `<textarea placeholder="...">initial text</textarea>`; style them like boxes (see "Text input" below).
 - `span` is for text styling only (colour/weight); don't give it padding, borders or backgrounds.
 
 ## CSS rules
@@ -23,12 +24,13 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 - Use `flex:1` to fill space, `gap` for spacing, fixed `width/height` in px for bars and sidebars. The page root fills the window (`html,body{height:100%}` and a root `div` with `height:100%`).
 - Sizes in `px`, `rem`, `%`. Colours as `#rrggbb`/`rgb()`/`rgba()`. No gradients, shadows, transitions, animations, media queries, `calc()`, `position`, grid, `float`, pseudo-elements, `var()` (var() coming).
 - Scrolling: `overflow:auto|scroll` (or `overflow-y`/`overflow-x`) on a box with a bounded size (fixed `height`, or `flex:1` inside a sized column) makes it a scroll container: its children keep their natural size, are clipped, and scroll by mouse wheel (touch drag on touch hosts). A thin overlay scrollbar shows while scrolling. JS: `el.scrollTop/scrollLeft` (get/set).
-- State styling only via `:hover` and `:active` (and classes you toggle from JS, e.g. `.selected`).
+- State styling only via `:hover`, `:active` and `:focus` (text fields) (and classes you toggle from JS, e.g. `.selected`).
 - Text: one bundled font. `font-size`, `font-weight` (normal|bold), `line-height`, `text-align` only.
 
 ## JS rules (nanokit embeds QuickJS-ng)
 - `<script>` (inline or `src="x.js"`, path relative to the UI folder) runs when the page loads, after the DOM is built; place it at the end of `<body>`. Scripts are classic (not modules), synchronous.
 - DOM available: `document.getElementById/querySelector/querySelectorAll` (selectors from the CSS subset, no :hover), `document.body`; elements: `textContent` (get/set), `id`, `className`, `tagName`, `parentElement`, `classList.add/remove/toggle/contains`, `getAttribute/setAttribute/removeAttribute/hasAttribute`, `style.<prop> = ...` / `style.setProperty` (writes the inline `style` attribute), `querySelector(All)` scoped to the element, `addEventListener/removeEventListener` for `click`, `pointerdown`, `pointerup`, `pointermove` (events bubble; event has `target`, `currentTarget`, `clientX/Y`, `stopPropagation()`). `console.log/warn/error`.
+- Text fields: `el.value` (get/set; setting does not fire `input`, as in browsers), `el.focus()`, `el.blur()`, `el.placeholder`, `el.type`, `document.activeElement` (the focused field, else the body). Events: `input` (every user change), `change` (on blur, if the user changed the value), `focus`/`blur` (don't bubble), `keydown` with `event.key` (`'Enter'`, `'Escape'`, `'Backspace'`, `'Delete'`, `'Tab'`, `'ArrowLeft'`..., `'Home'`, `'End'`, `'PageUp'`, `'PageDown'`; letters only with Ctrl), `ctrlKey`, `shiftKey`, `altKey` and `preventDefault()` (stops the field's own handling, e.g. Enter in an `<input>` to submit). keydown goes to the focused field, else the body (`document.body.addEventListener('keydown', ...)`).
 - Building the DOM: `document.createElement(tag)`, `appendChild`, `insertBefore(node, ref|null)`, `append(...)`, `removeChild`, `remove()`, `replaceChildren(...)`, `innerHTML = '...'` (setter only: parses the subset HTML and replaces the children; `''` clears; scripts in it do not run), `children` (array snapshot), `childElementCount`, `firstElementChild/lastElementChild`, `nextElementSibling/previousElementSibling`, `parentNode`, `isConnected`, `contains`. Elements only (no text-node objects: use `textContent`). Removed elements can be kept and re-inserted; their listeners stay. Scroll: `scrollTop/scrollLeft` (setter clamps at the next layout), `scrollHeight/scrollWidth/clientHeight/clientWidth` (from the last layout).
 - Not available (yet): `innerHTML` getter, `fetch`, `setTimeout/requestAnimationFrame`, `localStorage`. Changing the DOM restyles and relayouts the page after the current event; no manual redraw.
 - Capacity: a page holds up to 4096 nodes at once (an element plus one per text run). Removed nodes are reclaimed automatically once nothing references them, so rebuilding a 200-row list repeatedly is fine; a list of thousands of rows is not (page it, or virtualize).
@@ -57,6 +59,14 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 ## Safe area (iOS)
 On iOS the page covers the whole screen (like `viewport-fit=cover` on the web), so backgrounds run under the status bar and home indicator. The host sends the insets in points as an event, on load and whenever they change: `nanokit.on('safearea', function (i) { ... })` with `i = {top, right, bottom, left}`. Pad your header and bottom bar with them, e.g. `tabbar.style.paddingBottom = Math.max(12, i.bottom) + 'px'`. Desktop hosts don't send it, so default to zero insets.
 
+## Text input (`<input>`, `<textarea>`)
+`examples/pages/inputs.html`: a name field submitted with Enter (keydown + `preventDefault`), a password, a notes textarea with a character count, a "Fill 20 KB" button, and an event log.
+- Desktop: nanokit edits itself. A press focuses (anything else blurs) and places the caret at the glyph; drag selects; arrows, Home/End (Ctrl: whole text), Ctrl+arrows/Backspace/Delete by word, Shift selects, Ctrl+A, Ctrl+C/X/V (SDL clipboard), PageUp/PageDown; Enter adds a newline in a textarea. Typing goes through SDL text input (IME works). The caret blinks without continuous rendering (the host wakes at each blink, `nk_wake_ms`).
+- iOS: a native `UITextField`/`UITextView` (Inter, the field's font size and colour, transparent) sits over the focused field's content box and does the editing (keyboard, autocorrect, selection, dictation); nanokit keeps drawing the box and placeholder. A tap focuses (a pan that scrolls does not), tapping elsewhere or `blur()` removes the editor. Return fires keydown Enter and, in an `<input>`, blurs unless prevented; in a textarea it inserts a newline unless prevented. The keyboard sends `nanokit.on('keyboard', k => ...)` with `k.height` in points (0 when hidden): pad your page with it.
+- Cost: a keystroke edits that field's own buffer and re-wraps only that element; there is no restyle or relayout unless an `input` handler changes the DOM. Measured on the 20 KB notes: about 1.3 ms per key including the frame.
+- Headless: `nk_demo --shot out.bmp --size 430x760 --page inputs.html --click 150,95 --type "Seb" --key Enter --key Shift+Left` (`--type` uses the same path as SDL text input and prints the time per key; `--key [Ctrl+][Shift+]Name` presses one key).
+- Host API (C): `nk_key_down`, `nk_text_input`, `nk_selection_text`, `nk_focus_info`, `nk_focus_set_value`, `nk_blur`, `nk_set_native_text_editing`, `nk_wake_ms` (see `nanokit.h`).
+
 ## Viewport (`<canvas>`)
 `examples/pages/viewport.html` has a `<canvas id="view">`. nanokit lays it out like any box (border, radius, flex); the host renders into it and hands back a texture: `nk_canvas_rect("view", &r)` for the size, render offscreen with WebGPU, wrap the view with `nvg_wgpu_wrap_view`, then `nk_canvas_set_image("view", img)` (see `examples/cube.c`, a spinning MSAA cube). On the web `examples/pages/cube.js` draws the same cube into the real canvas with WebGPU (skipped where `navigator.gpu` is absent, i.e. on nanokit).
 - Native: `build\win-clangcl\bin\nk_demo.exe --page viewport.html` (renders continuously while the page has a canvas; drag on the cube to orbit)
@@ -77,4 +87,4 @@ const nk_app_def_t *nk_app_def(void)
 add_subdirectory(libs/nanokit)
 nanokit_add_app(myapp UI ui ENTRY index.html SOURCES src/app.c)
 ```
-`cmake --preset win-clangcl` builds `myapp.exe` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY]`); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.
+`cmake --preset win-clangcl` builds `myapp.exe` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY] [--type TEXT] [--key NAME]`); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.

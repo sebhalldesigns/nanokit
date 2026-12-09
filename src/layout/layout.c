@@ -406,9 +406,38 @@ static void emit_text_leaf(YGNodeRef parent, nk_node_t el, nk_node_t first, nk_n
     YGNodeInsertChild(parent, y, YGNodeGetChildCount(parent));
 }
 
+static bool name_eqi(const char *a, const char *b)
+{
+    for (; *a && *b; a++, b++)
+    {
+        char x = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a, y = (*b >= 'A' && *b <= 'Z') ? (char)(*b + 32) : *b;
+        if (x != y) { return false; }
+    }
+    return *a == *b;
+}
+
+/* <textarea>, or an <input> of a text-like type (others, e.g. checkbox, are plain empty boxes for now). */
 static bool is_field(nk_node_t n)
 {
-    return n < g_dom.node_count && (g_dom.nodes[n].tag == NK_TAG_INPUT || g_dom.nodes[n].tag == NK_TAG_TEXTAREA);
+    static const char *const text_types[] = { "text", "password", "search", "email", "url", "tel", "number" };
+    if (n >= g_dom.node_count)
+    {
+        return false;
+    }
+    if (g_dom.nodes[n].tag == NK_TAG_TEXTAREA)
+    {
+        return true;
+    }
+    if (g_dom.nodes[n].tag != NK_TAG_INPUT)
+    {
+        return false;
+    }
+    const char *t = nk_dom_attr(&g_dom, n, "type");
+    for (size_t i = 0; t && i < sizeof text_types / sizeof text_types[0]; i++)
+    {
+        if (name_eqi(t, text_types[i])) { return true; }
+    }
+    return !t || !t[0];
 }
 
 static int attr_int(nk_node_t n, const char *name, int def)
@@ -1159,7 +1188,12 @@ bool nk_pointer_down(float x, float y)
     }
     bool changed = set_state(n, n);
     changed |= nk_js_pointer_down(n, x, y);
-    /* Mouse: a press focuses (or blurs) right away and places the caret; dragging selects. */
+    /* Mouse: a press focuses (or blurs) right away and places the caret; dragging selects. With a
+       native editor (iOS) focus waits for the tap to end, so a pan that becomes a scroll doesn't. */
+    if (g_native_edit)
+    {
+        return changed;
+    }
     nk_node_t prev = g_focus;
     focus_set(is_field(n) ? n : NK_NODE_NONE);
     if (g_focus != NK_NODE_NONE && g_focus == n)
@@ -1194,6 +1228,10 @@ bool nk_pointer_up(float x, float y)
     nk_node_t down = action_node(g_active);
     nk_node_t up = action_node(element_at(x, y));
     nk_node_t pressed = g_active, at = element_at(x, y);
+    if (g_native_edit && !g_touch && pressed != NK_NODE_NONE && pressed == at)
+    {
+        focus_set(is_field(at) ? at : NK_NODE_NONE);
+    }
     bool changed = set_state(at, NK_NODE_NONE);
     if (down != NK_NODE_NONE && down == up && g_action_fn)
     {
@@ -1517,16 +1555,6 @@ void nk_paint(void)
 ** MARK: PUBLIC FUNCTIONS (text input)
 ***************************************************************/
 
-static bool name_eqi(const char *a, const char *b)
-{
-    for (; *a && *b; a++, b++)
-    {
-        char x = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a, y = (*b >= 'A' && *b <= 'Z') ? (char)(*b + 32) : *b;
-        if (x != y) { return false; }
-    }
-    return *a == *b;
-}
-
 static const char *const g_key_names[NK_KEY_COUNT] = {
     "", "Enter", "Escape", "Backspace", "Delete", "Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
     "Home", "End", "PageUp", "PageDown", "a", "c", "v", "x", "z",
@@ -1586,9 +1614,9 @@ bool nk_key_down(nk_key_t key, unsigned mods, bool *prevented)
     box_t *b;
     edit_field_t *f;
     edit_view_t v;
-    if (prev || !focused_field(&b, &f, &v))
+    if (prev || g_native_edit || !focused_field(&b, &f, &v))
     {
-        return redraw;
+        return redraw;      /* a native editor does its own editing */
     }
     bool shift = (mods & NK_MOD_SHIFT) != 0, ctrl = (mods & NK_MOD_CTRL) != 0;
     edit_key_t ek = EDIT_KEY_NONE;

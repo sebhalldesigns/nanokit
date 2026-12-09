@@ -19,7 +19,7 @@ textarea{flex:1;min-height:80px;line-height:1.4}
 </style>
 </head>
 <body>
-<div class="page">
+<div class="page" id="page">
   <p class="title">Text input</p>
   <p class="label">Name (Enter submits)</p>
   <div class="row">
@@ -67,6 +67,14 @@ document.getElementById('big').addEventListener('click', function () {
 });
 document.getElementById('clear').addEventListener('click', function () { notes.value = ''; recount(); });
 recount();
+/* nanokit hosts: pad for the iOS safe area and the on-screen keyboard. */
+if (typeof nanokit !== 'undefined') {
+  var page = document.getElementById('page');
+  var inset = { top: 0, bottom: 0 }, kb = 0;
+  var pad = function () { page.style.paddingTop = (16 + inset.top) + 'px'; page.style.paddingBottom = (16 + Math.max(inset.bottom, kb)) + 'px'; };
+  nanokit.on('safearea', function (i) { inset = i; pad(); });
+  nanokit.on('keyboard', function (k) { kb = k.height; note('keyboard ' + k.height); pad(); });
+}
 </script>
 </body>
 </html>

@@ -3,13 +3,14 @@
 Rule: everything here must render the same in a real browser. Anything not listed is ignored (as a browser ignores unknown CSS) or not supported. Design `app/` UI against this list.
 
 ## HTML
-- Elements: `div`, `p`, `span`, `button`, `style` (inline stylesheet), text. `html`/`head`/`body` are accepted and transparent. Unknown tags behave as `div`.
-- Attributes used: `id`, `class`, `style`. Others are kept but unused.
+- Elements: `div`, `p`, `span`, `button`, `input` (`type="text"` default, `type="password"`), `textarea`, `style` (inline stylesheet), text. `html`/`head`/`body` are accepted and transparent. Unknown tags behave as `div`.
+- Attributes used: `id`, `class`, `style`; on `input`/`textarea`: `value` (input's initial value; a textarea's is its text), `placeholder`, `type`, `size` (input width in characters, default 20), `rows`/`cols` (textarea, default 2 x 20). Others are kept but unused.
+- Text fields are boxes like any other (padding, border, radius, background, `color`, `font-size`, `font-weight`, `line-height`, width/height/flex). Their size never depends on their value; give them a `width`/`flex` and (textarea) a `height`/`flex`. The text is clipped at the padding box; a textarea wraps and scrolls vertically to keep the caret in view (mouse wheel scrolls it too), an input scrolls horizontally. The placeholder is drawn in the text colour at 45 % opacity. Textarea content is raw text (entities are not decoded; a leading newline is dropped). Unlike browsers, fields inherit `font-size`/`color` like any element; the UA stylesheet sets black text on white.
 - Entities: `&amp; &lt; &gt; &quot; &apos; &nbsp; &#N; &#xN;`. Comments and doctype are skipped.
 - Whitespace collapses like a browser. Inline `<span>` is text styling only (colour, size, weight), not a layout box, in v0.
 
 ## CSS
-- Selectors: `tag`, `.class`, `#id`, `*`, compounds (`div.a.b#c`), descendant (` `) and child (`>`) combinators, comma lists, `:hover`, `:active`. Specificity then source order. Inline `style=""` wins.
+- Selectors: `tag`, `.class`, `#id`, `*`, compounds (`div.a.b#c`), descendant (` `) and child (`>`) combinators, comma lists, `:hover`, `:active`, `:focus` (the focused text field only; no `:focus-within`). Specificity then source order. Inline `style=""` wins.
 - Inherited: `color`, `font-size`, `font-weight`, `line-height`, `text-align`. Nothing else inherits.
 - Layout is flexbox only (Yoga). `display: block` = column flex container, stretch; no margin collapsing, no floats, no grid, no `position` (v0).
   `display`: `block | flex | none`. `flex-direction`, `flex-wrap`, `flex-grow`, `flex-shrink`, `flex-basis`, `flex` (shorthand), `justify-content`, `align-items`, `align-self`, `gap`/`row-gap`/`column-gap`.
@@ -21,4 +22,4 @@ Rule: everything here must render the same in a real browser. Anything not liste
 - Built-in UA stylesheet gives `button` default padding/border/background/hover; page CSS overrides it.
 
 ## JS
-QuickJS-ng on desktop, browser on web. App code uses only: `getElementById, querySelector(All), textContent, classList, style, attributes, addEventListener`, tree building (`createElement, appendChild, insertBefore, removeChild, remove, children, firstElementChild, innerHTML =`), `scrollTop/scrollLeft` and a thin `nanokit.call()` bridge. Full list in [app-guide.md](app-guide.md).
+QuickJS-ng on desktop, browser on web. App code uses only: `getElementById, querySelector(All), textContent, classList, style, attributes, addEventListener`, text fields (`value`, `focus()`, `blur()`, `document.activeElement`, events `input change focus blur keydown`), tree building (`createElement, appendChild, insertBefore, removeChild, remove, children, firstElementChild, innerHTML =`), `scrollTop/scrollLeft` and a thin `nanokit.call()` bridge. Full list in [app-guide.md](app-guide.md).

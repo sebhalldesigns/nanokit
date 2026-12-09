@@ -13,7 +13,9 @@
 **                 finger drives the nanokit pointer; a cancelled touch never clicks),
 **                 render on demand, no rendering while in the background.
 **                 Launch args (simctl launch ... <args>): --tap X,Y (window points,
-**                 repeatable) injects a synthetic touch after the first frame.
+**                 repeatable) injects a synthetic touch after the first frame;
+**                 --page NAME loads another embedded page; --type-native TEXT types into the native text editor once one shows.
+**                 Text fields are edited by native UIKit views (nk_text_ios.m).
 **
 ***************************************************************/
 
@@ -30,6 +32,7 @@
 #include <render/nvg_wgpu.h>
 #include "nk_host_ios.h"
 #include "nk_scroll_ios.h"
+#include "nk_text_ios.h"
 #include "nk_post.h"
 #include <stdio.h>
 #include <string.h>
@@ -72,6 +75,7 @@ typedef struct host_s
 
 static host_t g_host;
 static float g_page_x, g_page_y; /* page origin in window points (safe-area top-left) */
+static const char *g_page;      /* --page NAME: load another embedded page than the entry (testing) */
 
 /***************************************************************
 ** MARK: STATIC FUNCTION DEFS
@@ -123,6 +127,7 @@ static void frame(host_t *h)
     h->animating = h->app->frame && h->app->frame(&h->ag, dpr, t, h->app->user_data);
     /* Scroll indicator fade (and nanokit's own momentum, unused on iOS: UIKit drives touch scrolling). */
     h->animating |= nk_tick(t);
+    nk_text_ios_sync();     /* native editor follows the focused field (and scrolling) */
     nk_paint();
 
     nvgEndFrame(h->vg);
@@ -191,6 +196,14 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         {
             if (sscanf(argv[++i], "%f,%f", &h->tap_x[h->ntap], &h->tap_y[h->ntap]) == 2) { h->ntap++; }
         }
+        else if (!strcmp(argv[i], "--page"))
+        {
+            g_page = argv[++i];
+        }
+        else if (!strcmp(argv[i], "--type-native"))
+        {
+            nk_text_ios_debug_type(argv[++i]);
+        }
     }
     nk_gpu_start(&h->gpu); /* adapter + device on a worker thread while SDL/UIKit set up the window */
     if (!SDL_Init(SDL_INIT_VIDEO))
@@ -213,15 +226,19 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     if (h->app->init) { h->app->init(h->app->user_data); }
     if (h->app->gpu_init) { h->app->gpu_init(&h->ag, h->app->user_data); }
     nk_set_resources(app_res, app_res_count);
-    if (!nk_load_resource(nk_app_entry))
+    if (!nk_load_resource(g_page ? g_page : nk_app_entry))
     {
-        SDL_Log("load failed: %s", nk_app_entry);
+        SDL_Log("load failed: %s", g_page ? g_page : nk_app_entry);
         return SDL_APP_FAILURE;
     }
     /* Touch scrolling: a hidden UIScrollView's pan recognizer on the UIWindow drives nanokit's
        scroll offsets (native deceleration, rubber band, tap-vs-scroll cancellation). */
     void *uiwindow = SDL_GetPointerProperty(SDL_GetWindowProperties(h->win), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
-    if (uiwindow) { nk_scroll_ios_init(uiwindow, scroll_redraw, NULL); }
+    if (uiwindow)
+    {
+        nk_scroll_ios_init(uiwindow, scroll_redraw, NULL);
+        nk_text_ios_init(uiwindow, scroll_redraw, NULL);
+    }
     update_safe_area(h);
     h->dirty = true;
     nk_trace("ios host ready");

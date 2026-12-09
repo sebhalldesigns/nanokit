@@ -537,7 +537,7 @@ void edit_paint(edit_field_t *f, const edit_view_t *v, float x, float y, NVGcolo
     float ox = x - f->sx, oy = y + top - f->sy;
     if (f->len == 0)
     {
-        if (placeholder && placeholder[0] && text)
+        if (placeholder && placeholder[0])
         {
             NVGcolor m = color;
             m.a *= 0.45f;

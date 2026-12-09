@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html>
+<head>
+<link rel="stylesheet" href="gallery.css">
+<style>
+.stage{display:flex;flex:1;padding:16px;gap:16px}
+.view-wrap{display:flex;flex:1;border:1px solid #2a2d34;border-radius:10px;overflow:hidden;background-color:#161920}
+canvas{flex:1}
+.side{display:flex;flex-direction:column;width:200px;gap:10px}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <div class="tb-title"><span class="title">nanokit / viewport</span></div>
+    <button class="win-btn" data-action="window-minimize"><div class="ico ico-min"></div></button>
+    <button class="win-btn" data-action="window-maximize"><div class="ico ico-max"></div></button>
+    <button class="win-btn close" data-action="window-close"><div class="ico ico-close"></div></button>
+  </div>
+  <div class="stage">
+    <div class="view-wrap"><canvas id="view"></canvas></div>
+    <div class="side">
+      <div class="h">Viewport</div>
+      <div class="fine">A canvas element: the page lays it out, the host draws into it (WebGPU on desktop, the browser's canvas on web).</div>
+    </div>
+  </div>
+</div>
+<script src="cube.js"></script>
+</body>
+</html>

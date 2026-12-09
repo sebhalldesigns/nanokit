@@ -1,0 +1,20 @@
+# Emscripten via an existing emsdk (not installed by us). Lookup order:
+#   -DNK_EMSDK=<dir>, $EMSDK, ~/emsdk
+# Needs the emsdk to be installed+activated already (upstream/, node/, python/ present).
+if(NOT NK_EMSDK)
+    if(DEFINED ENV{EMSDK})
+        set(NK_EMSDK "$ENV{EMSDK}")
+    elseif(DEFINED ENV{USERPROFILE})
+        file(TO_CMAKE_PATH "$ENV{USERPROFILE}/emsdk" NK_EMSDK)
+    else()
+        set(NK_EMSDK "$ENV{HOME}/emsdk")
+    endif()
+endif()
+set(_em_tc "${NK_EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake")
+if(NOT EXISTS "${_em_tc}")
+    message(FATAL_ERROR "emsdk not found at '${NK_EMSDK}' (need upstream/emscripten). Set -DNK_EMSDK=<dir> or $EMSDK.")
+endif()
+if(NOT DEFINED ENV{EM_CONFIG} AND EXISTS "${NK_EMSDK}/.emscripten")
+    set(ENV{EM_CONFIG} "${NK_EMSDK}/.emscripten")
+endif()
+include("${_em_tc}")

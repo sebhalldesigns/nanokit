@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+<link rel="stylesheet" href="testpage.css">
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <div class="tb-title"><span class="title">nanokit</span></div>
+    <button class="win-btn" data-action="window-minimize"><div class="ico ico-min"></div></button>
+    <button class="win-btn" data-action="window-maximize"><div class="ico ico-max"></div></button>
+    <button class="win-btn close" data-action="window-close"><div class="ico ico-close"></div></button>
+  </div>
+  <div class="body">
+    <div class="sidebar">
+      <p>Parts</p><p>Schematic</p><p>Code</p><p>Simulation</p>
+    </div>
+    <div class="main">
+      <div class="row">
+        <button class="btn">Build</button>
+        <button class="btn alt">Simulate</button>
+        <button class="btn alt">Export</button>
+        <button class="btn" id="counter">Clicked 0 times</button>
+      </div>
+      <div class="card">
+        <p>A self-balancing two-wheeled robot, designed end to end: mechanical CAD, electronics, firmware and simulation over one shared data model. This text wraps when the window is resized, which is the whole point of the layout engine.</p>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="demo.js"></script>
+</body>
+</html>

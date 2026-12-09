@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html>
+<head>
+<link rel="stylesheet" href="gallery.css">
+</head>
+<body>
+<div class="app">
+  <div class="titlebar">
+    <div class="tb-title"><span class="title">nanokit / gallery</span></div>
+    <button class="win-btn" data-action="window-minimize"><div class="ico ico-min"></div></button>
+    <button class="win-btn" data-action="window-maximize"><div class="ico ico-max"></div></button>
+    <button class="win-btn close" data-action="window-close"><div class="ico ico-close"></div></button>
+  </div>
+  <div class="tabs" id="tabs">
+    <div class="tab on" data-tab="p-buttons">Buttons</div>
+    <div class="tab" data-tab="p-controls">Toggles &amp; selection</div>
+    <div class="tab" data-tab="p-display">Display</div>
+    <div class="tab" data-tab="p-text">Text</div>
+    <div class="tab" data-tab="p-layout">Layout</div>
+    <div class="tab" data-tab="p-native">Native inputs</div>
+  </div>
+  <div class="content">
+
+    <div class="panel" id="p-buttons">
+      <div class="h">Variants</div>
+      <div class="row">
+        <button class="btn">Primary</button>
+        <button class="btn alt">Secondary</button>
+        <button class="btn ghost">Ghost</button>
+        <button class="btn danger">Delete</button>
+        <button class="btn good">Confirm</button>
+      </div>
+      <div class="h">Sizes and shapes</div>
+      <div class="row">
+        <button class="btn small">Small</button>
+        <button class="btn">Medium</button>
+        <button class="btn large">Large</button>
+        <button class="btn pill">Pill</button>
+        <button class="btn square">Square</button>
+        <button class="btn round">+</button>
+      </div>
+      <div class="h">States</div>
+      <div class="row">
+        <button class="btn">Hover me</button>
+        <button class="btn alt">Press me</button>
+        <button class="btn disabled">Disabled</button>
+        <button class="btn alt disabled">Disabled</button>
+      </div>
+      <div class="h">Interactive (JS)</div>
+      <div class="row">
+        <button class="btn" id="count">Clicked 0 times</button>
+        <div class="stepper"><button class="step" id="minus">-</button><div class="val" id="stepval">3</div><button class="step" id="plus">+</button></div>
+        <button class="btn alt" id="bump">Advance progress</button>
+      </div>
+      <div class="bar"><div class="fill" id="prog" style="width:30%"></div></div>
+    </div>
+
+    <div class="panel hidden" id="p-controls">
+      <div class="h">Switches</div>
+      <div class="row center">
+        <div class="switch on"><div class="knob"></div></div><div class="lbl">Wi-Fi</div>
+        <div class="switch"><div class="knob"></div></div><div class="lbl">Bluetooth</div>
+        <div class="switch on"><div class="knob"></div></div><div class="lbl">Simulation</div>
+      </div>
+      <div class="h">Checkboxes</div>
+      <div class="row center">
+        <div class="check on">&#10003;</div><div class="lbl">Snap to grid</div>
+        <div class="check"></div><div class="lbl">Show nets</div>
+        <div class="check on">&#10003;</div><div class="lbl">Auto-save</div>
+      </div>
+      <div class="h">Radio group</div>
+      <div class="row center" id="radios">
+        <div class="radio on"><div class="dot"></div></div><div class="lbl">Metric</div>
+        <div class="radio"><div class="dot"></div></div><div class="lbl">Imperial</div>
+        <div class="radio"><div class="dot"></div></div><div class="lbl">Thou</div>
+      </div>
+      <div class="h">Segmented control</div>
+      <div class="seg" id="seg">
+        <div class="segi on">Parts</div><div class="segi">Schematic</div><div class="segi">Code</div><div class="segi">Sim</div>
+      </div>
+      <div class="h">Slider (drawn)</div>
+      <div class="slider"><div class="sl-a"></div><div class="thumb"></div><div class="sl-b"></div></div>
+    </div>
+
+    <div class="panel hidden" id="p-display">
+      <div class="h">Badges and chips</div>
+      <div class="row center">
+        <div class="badge">New</div><div class="badge green">Passing</div><div class="badge red">Failed</div><div class="badge amber">Draft</div>
+        <div class="chip">STM32G4</div><div class="chip">I2C</div><div class="chip">IMU</div>
+      </div>
+      <div class="h">Progress</div>
+      <div class="bar"><div class="fill" style="width:75%"></div></div>
+      <div class="bar"><div class="fill green" style="width:40%"></div></div>
+      <div class="bar"><div class="fill amber" style="width:10%"></div></div>
+      <div class="h">Alerts</div>
+      <div class="alert info">Heads up: the simulation uses a fixed 1 ms step.</div>
+      <div class="alert ok">Build finished with no warnings.</div>
+      <div class="alert err">Short circuit detected on net VCC.</div>
+      <div class="h">List</div>
+      <div class="list">
+        <div class="li"><div class="avatar">M</div><div class="liname">Motor driver</div><div class="limeta">DRV8833</div></div>
+        <div class="li"><div class="avatar a2">I</div><div class="liname">IMU</div><div class="limeta">MPU-6050</div></div>
+        <div class="li"><div class="avatar a3">C</div><div class="liname">Controller</div><div class="limeta">STM32G431</div></div>
+      </div>
+    </div>
+
+    <div class="panel hidden" id="p-text">
+      <div class="h1">Heading 1 (28px bold)</div>
+      <div class="h2">Heading 2 (20px bold)</div>
+      <p>Body text at 14px. The quick brown fox jumps over the lazy dog. 0123456789 &#8211; &#169; &#8364; &#176; &#8226;</p>
+      <p class="muted">Muted secondary text for captions and hints, 13px.</p>
+      <p class="fine">Small print at 11px for footnotes and legal text.</p>
+      <p><span class="hi">Coloured</span>, <span class="bold">bold</span> and <span class="big">larger</span> runs inside a paragraph (single-style spans in nanokit v0).</p>
+      <div class="h">Alignment</div>
+      <div class="aligns">
+        <div class="al left">Left aligned text</div>
+        <div class="al center">Centre aligned text</div>
+        <div class="al right">Right aligned text</div>
+      </div>
+      <div class="h">Wrapping</div>
+      <div class="wrapbox">A self-balancing two-wheeled robot, designed end to end: mechanical CAD, electronics, firmware and simulation over one shared data model. Resize the window and this paragraph re-wraps; line height is 1.5.</div>
+    </div>
+
+    <div class="panel hidden" id="p-layout">
+      <div class="h">justify-content</div>
+      <div class="demo start"><div class="cell">1</div><div class="cell">2</div><div class="cell">3</div></div>
+      <div class="demo center"><div class="cell">1</div><div class="cell">2</div><div class="cell">3</div></div>
+      <div class="demo end"><div class="cell">1</div><div class="cell">2</div><div class="cell">3</div></div>
+      <div class="demo between"><div class="cell">1</div><div class="cell">2</div><div class="cell">3</div></div>
+      <div class="h">flex-grow 1 : 2 : 1 and align-items</div>
+      <div class="demo tall"><div class="cell g1">1</div><div class="cell g2">2</div><div class="cell g1">1</div></div>
+      <div class="h">Wrapping row with gap</div>
+      <div class="demo wrap"><div class="cell">A</div><div class="cell">B</div><div class="cell">C</div><div class="cell">D</div><div class="cell">E</div><div class="cell">F</div><div class="cell">G</div><div class="cell">H</div><div class="cell">I</div><div class="cell">J</div><div class="cell">K</div><div class="cell">L</div></div>
+    </div>
+
+    <div class="panel hidden" id="p-native">
+      <div class="note">These are real HTML form controls. The browser draws them natively; nanokit does not support them yet, so on desktop they show as empty boxes or nothing at all. This tab is the gap list.</div>
+      <div class="h">Text input</div>
+      <div class="row center"><input type="text" value="Hello" placeholder="Type here"><input type="number" value="42"><input type="password" value="secret"></div>
+      <div class="h">Checkbox, radio, range</div>
+      <div class="row center"><input type="checkbox" checked><input type="radio" checked><input type="range" value="40"><input type="color" value="#3d7be0"></div>
+      <div class="h">Select and textarea</div>
+      <div class="row"><select><option>Motor</option><option>Sensor</option></select><textarea rows="3">Multi-line text</textarea></div>
+    </div>
+
+  </div>
+</div>
+<script src="gallery.js"></script>
+</body>
+</html>

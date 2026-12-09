@@ -1,0 +1,69 @@
+# nanokit: HTML/CSS/JS UI toolkit for web + native desktop apps from one codebase.
+# Standalone:  cmake --preset win-clangcl ; cmake --build --preset win-clangcl
+# As a subproject:  add_subdirectory(libs/nanokit)  then  nanokit_add_app(...)  (see cmake/nanokit_app.cmake)
+cmake_minimum_required(VERSION 3.25)
+project(nanokit C CXX)
+
+set(NANOKIT_DIR ${CMAKE_CURRENT_LIST_DIR})
+option(NANOKIT_BUILD_EXAMPLES "Build the demo app, gpu_demo and the checks" ${PROJECT_IS_TOP_LEVEL})
+
+if(PROJECT_IS_TOP_LEVEL)
+    set(CMAKE_C_STANDARD 11)
+    set(CMAKE_C_STANDARD_REQUIRED ON)
+    set(CMAKE_CXX_STANDARD 20)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+endif()
+
+include(${NANOKIT_DIR}/cmake/embed.cmake)
+include(${NANOKIT_DIR}/cmake/nanokit_app.cmake)
+
+if(EMSCRIPTEN)
+    # Web: the browser renders the UI itself; only the JS-bridge half of nanokit is built.
+    add_library(nanokit_web STATIC web/nk_web.c web/nk_web_app.c)
+    target_include_directories(nanokit_web PUBLIC ${NANOKIT_DIR}/include ${NANOKIT_DIR}/thirdparty/nanovg)   # nanokit.h pulls nanovg.h
+    if(NANOKIT_BUILD_EXAMPLES)
+        nanokit_add_app(nk_demo UI examples/pages ENTRY testpage.html SOURCES examples/demo_app.c)
+    endif()
+    return()
+endif()
+
+add_subdirectory(thirdparty)
+add_executable(nk_embed tools/embed/embed.c)
+target_compile_definitions(nk_embed PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+file(GLOB_RECURSE NK_SRC CONFIGURE_DEPENDS src/*.c src/*.cpp)
+add_library(nanokit STATIC ${NK_SRC})
+target_include_directories(nanokit PUBLIC ${NANOKIT_DIR}/src ${NANOKIT_DIR}/include)
+target_link_libraries(nanokit PUBLIC nanovg yoga wgpu SDL3::SDL3 quickjs)
+target_compile_definitions(nanokit PUBLIC _CRT_SECURE_NO_WARNINGS)
+set_target_properties(nanokit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+
+# Built-in font (Inter): compiled into the library, no runtime file access.
+nk_embed_resources(nanokit NAME nk_font_res DIR ${NANOKIT_DIR}/thirdparty/inter)
+
+# Generic desktop host: provides main() and drives the app's nk_app_def_t (see nk_app.h).
+if(WIN32)
+    add_library(nanokit_host STATIC host/nk_host_win.c)
+    target_link_libraries(nanokit_host PUBLIC nanokit)
+    set_target_properties(nanokit_host PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+endif()
+
+if(NANOKIT_BUILD_EXAMPLES)
+    # One-off checks: not part of `all`; build with --target <name>.
+    file(GLOB NK_CHECKS CONFIGURE_DEPENDS checks/*.c)
+    foreach(c ${NK_CHECKS})
+        get_filename_component(n ${c} NAME_WE)
+        add_executable(${n} EXCLUDE_FROM_ALL ${c})
+        target_link_libraries(${n} PRIVATE nanokit)
+        add_custom_command(TARGET ${n} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NK_WGPU_DLL} $<TARGET_FILE_DIR:${n}>)
+    endforeach()
+
+    add_executable(gpu_demo examples/gpu_demo.c)
+    target_link_libraries(gpu_demo PRIVATE nanokit)
+    add_custom_command(TARGET gpu_demo POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NK_WGPU_DLL} $<TARGET_FILE_DIR:gpu_demo>)
+
+    # The demo app (testpage, gallery, viewport with a spinning WebGPU cube).
+    nanokit_add_app(nk_demo UI examples/pages ENTRY testpage.html SOURCES examples/demo_app.c examples/cube.c)
+endif()

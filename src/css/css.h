@@ -114,6 +114,7 @@ typedef struct
     nk_str_t classes[NK_CSS_MAX_CLASSES];
     uint8_t hover;                  /* :hover */
     uint8_t active;                 /* :active */
+    uint8_t focus;                  /* :focus (the focused element itself) */
 } nk_compound_t;
 
 typedef struct

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%}
+body{font-size:15px;color:#1d1d22;background-color:#f3f3f6}
+.page{display:flex;flex-direction:column;height:100%;padding:16px;gap:10px}
+.title{font-size:20px;font-weight:bold}
+.label{font-size:12px;color:#6b6b76}
+.row{display:flex;flex-direction:row;gap:8px;align-items:center}
+input,textarea{padding:8px 10px;border:1px solid #c9c9d2;border-radius:8px;background-color:#ffffff;color:#1d1d22;font-size:15px}
+input:focus,textarea:focus{border-color:#3478f6}
+.grow{flex:1}
+textarea{flex:1;min-height:80px;line-height:1.4}
+.btn{padding:7px 12px;border-radius:8px;background-color:#3478f6;color:#ffffff}
+.log{height:66px;padding:6px 8px;border-radius:8px;background-color:#e6e6ec;font-size:12px;color:#44444c;overflow:auto}
+</style>
+</head>
+<body>
+<div class="page">
+  <p class="title">Text input</p>
+  <p class="label">Name (Enter submits)</p>
+  <div class="row">
+    <input id="name" class="grow" type="text" placeholder="Your name">
+    <div id="go" class="btn">Save</div>
+  </div>
+  <p class="label">Password</p>
+  <input id="pw" type="password" value="secret">
+  <p class="label">Notes</p>
+  <textarea id="notes" placeholder="Write something...">First line
+Second line, which is long enough that it has to wrap inside the textarea box.</textarea>
+  <div class="row">
+    <div id="big" class="btn">Fill 20 KB</div>
+    <div id="clear" class="btn">Clear</div>
+    <p id="count" class="label">0 chars</p>
+  </div>
+  <div id="log" class="log">events</div>
+</div>
+<script>
+var log = document.getElementById('log');
+var lines = [];
+function note(s) { lines.unshift(s); lines = lines.slice(0, 4); log.textContent = lines.join(' | '); }
+var nameEl = document.getElementById('name');
+var notes = document.getElementById('notes');
+var count = document.getElementById('count');
+function recount() { count.textContent = notes.value.length + ' chars'; }
+nameEl.addEventListener('keydown', function (e) {
+  if (e.key === 'Enter') { e.preventDefault(); note('submit "' + nameEl.value + '"'); nameEl.blur(); }
+  if (e.key === 'Escape') { nameEl.value = ''; }
+});
+nameEl.addEventListener('input', function () { note('input ' + nameEl.value); });
+nameEl.addEventListener('change', function () { note('change ' + nameEl.value); });
+nameEl.addEventListener('focus', function () { note('focus name'); });
+nameEl.addEventListener('blur', function () { note('blur name'); });
+notes.addEventListener('input', recount);
+document.getElementById('go').addEventListener('click', function () { note('save "' + nameEl.value + '"'); });
+document.getElementById('big').addEventListener('click', function () {
+  var p = 'The quick brown fox jumps over the lazy dog, again and again, until the notes are long. ';
+  var s = '';
+  var i = 0;
+  while (s.length < 20000) { i++; s += 'Paragraph ' + i + '. ' + p + p + p + '\n'; }
+  notes.value = s;
+  notes.focus();
+  recount();
+});
+document.getElementById('clear').addEventListener('click', function () { notes.value = ''; recount(); });
+recount();
+</script>
+</body>
+</html>

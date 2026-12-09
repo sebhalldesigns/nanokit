@@ -12,7 +12,9 @@
 **                 resize, plus headless rendering.
 **                 nanokit_host [--page name.html] [--selftest out.bmp]
 **                 nanokit_host --shot out.bmp [--size WxH] [--page name.html] [--touch]
-**                              [--click X,Y | --wheel X,Y,DY | --drag X,Y,DY]...
+**                              [--click X,Y | --wheel X,Y,DY | --drag X,Y,DY | --type TEXT | --key [Ctrl+][Shift+]NAME]...
+**                 --type types into the focused field (same path as SDL text input) and prints the
+**                 per-keystroke cost; --key presses a key (nk_key_from_name: Enter, Backspace, Left, a...).
 **                 --touch: drag-to-scroll input mode (nk_set_touch_input), also in a window.
 **
 ***************************************************************/
@@ -41,7 +43,7 @@
 
 #define HOST_DEFAULT_W 900
 #define HOST_DEFAULT_H 600
-#define HOST_MAX_CLICKS 16
+#define HOST_MAX_CLICKS 64
 
 /* Generated per app by nanokit_add_app (nk_embed_resources + an entry-page stub). */
 extern const nk_resource_t app_res[];
@@ -235,10 +237,121 @@ static void on_action(const char *action, void *user)
     else if (!strcmp(action, "window-close")) { SDL_Event q = { .type = SDL_EVENT_QUIT }; SDL_PushEvent(&q); }
 }
 
+/* SDL key -> nanokit key (NONE for keys nanokit doesn't use). */
+static nk_key_t map_key(SDL_Keycode k)
+{
+    switch (k)
+    {
+    case SDLK_RETURN: case SDLK_KP_ENTER: return NK_KEY_ENTER;
+    case SDLK_ESCAPE: return NK_KEY_ESCAPE;
+    case SDLK_BACKSPACE: return NK_KEY_BACKSPACE;
+    case SDLK_DELETE: return NK_KEY_DELETE;
+    case SDLK_TAB: return NK_KEY_TAB;
+    case SDLK_LEFT: return NK_KEY_LEFT;
+    case SDLK_RIGHT: return NK_KEY_RIGHT;
+    case SDLK_UP: return NK_KEY_UP;
+    case SDLK_DOWN: return NK_KEY_DOWN;
+    case SDLK_HOME: return NK_KEY_HOME;
+    case SDLK_END: return NK_KEY_END;
+    case SDLK_PAGEUP: return NK_KEY_PAGE_UP;
+    case SDLK_PAGEDOWN: return NK_KEY_PAGE_DOWN;
+    case SDLK_A: return NK_KEY_A;
+    case SDLK_C: return NK_KEY_C;
+    case SDLK_V: return NK_KEY_V;
+    case SDLK_X: return NK_KEY_X;
+    case SDLK_Z: return NK_KEY_Z;
+    default: return NK_KEY_NONE;
+    }
+}
+
+static unsigned map_mods(SDL_Keymod m)
+{
+    return ((m & SDL_KMOD_SHIFT) ? NK_MOD_SHIFT : 0u) | ((m & SDL_KMOD_CTRL) ? NK_MOD_CTRL : 0u) | ((m & SDL_KMOD_ALT) ? NK_MOD_ALT : 0u);
+}
+
+/* Copy the focused field's selection to the SDL clipboard. */
+static bool copy_selection(void)
+{
+    size_t n = 0;
+    const char *sel = nk_selection_text(&n);
+    char *z = sel ? SDL_malloc(n + 1) : NULL;
+    if (!z) { return false; }
+    memcpy(z, sel, n);
+    z[n] = '\0';
+    SDL_SetClipboardText(z);
+    SDL_free(z);
+    return true;
+}
+
+/* A key press: JS keydown + editing in nanokit, then the clipboard shortcuts unless prevented. */
+static bool handle_key(SDL_Keycode k, SDL_Keymod m)
+{
+    nk_key_t key = map_key(k);
+    unsigned mods = map_mods(m);
+    if (key == NK_KEY_NONE) { return false; }
+    bool prevented = false;
+    bool dirty = nk_key_down(key, mods, &prevented);
+    if (prevented || !(mods & NK_MOD_CTRL)) { return dirty; }
+    if (key == NK_KEY_C) { copy_selection(); }
+    else if (key == NK_KEY_X) { if (copy_selection()) { dirty |= nk_text_input(""); } }
+    else if (key == NK_KEY_V && SDL_HasClipboardText())
+    {
+        char *t = SDL_GetClipboardText();
+        if (t) { dirty |= nk_text_input(t); SDL_free(t); }
+    }
+    return dirty;
+}
+
+/* SDL text input (IME, key repeat, layouts) runs only while a field is focused. */
+static void sync_text_input(SDL_Window *win)
+{
+    nk_focus_info_t fi;
+    bool want = nk_focus_info(&fi);
+    if (want)
+    {
+        SDL_Rect r = { (int)fi.content.x, (int)fi.content.y, (int)fi.content.w, (int)fi.content.h };
+        if (!SDL_TextInputActive(win)) { SDL_StartTextInput(win); }
+        SDL_SetTextInputArea(win, &r, 0);
+    }
+    else if (SDL_TextInputActive(win)) { SDL_StopTextInput(win); }
+}
+
+/* Parse "[Ctrl+][Shift+][Alt+]Name" for --key. */
+static nk_key_t parse_key(const char *s, unsigned *mods)
+{
+    *mods = 0;
+    for (;;)
+    {
+        if (!SDL_strncasecmp(s, "ctrl+", 5)) { *mods |= NK_MOD_CTRL; s += 5; }
+        else if (!SDL_strncasecmp(s, "shift+", 6)) { *mods |= NK_MOD_SHIFT; s += 6; }
+        else if (!SDL_strncasecmp(s, "alt+", 4)) { *mods |= NK_MOD_ALT; s += 4; }
+        else { break; }
+    }
+    return nk_key_from_name(s);
+}
+
+/* One offscreen frame; returns the CPU ms spent in layout + paint + NanoVG flush. */
+static double headless_render(nk_gpu_t *gpu, NVGcontext *vg, const nk_app_def_t *app, const nk_app_gpu_t *ag, int w, int h, const char *out)
+{
+    const float clear[4] = { 1, 1, 1, 1 };
+    WGPUTextureView v = nk_gpu_begin_frame(gpu);
+    nvg_wgpu_set_target(vg, v, w, h, clear);
+    double t0 = now_ms();
+    nvgBeginFrame(vg, (float)w, (float)h, 1.0f);
+    nk_layout((float)w, (float)h);
+    if (app->frame) { app->frame(ag, 1.0f, 0.7, app->user_data); }
+    nk_paint();
+    nvgEndFrame(vg);
+    double t1 = now_ms();
+    if (out) { nk_gpu_save_frame_bmp(gpu, out); }
+    nk_gpu_end_frame(gpu);
+    return t1 - t0;
+}
+
 /* Headless: lay out and render the page offscreen (no window), save a BMP. Input steps run in
    order before the shot: --click X,Y (a left click, to check JS/hover states), --wheel X,Y,DY
    (a wheel scroll by DY page units), --drag X,Y,DY (press, move DY in steps, release). */
-static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, const char *page, const float *cx, const float *cy, const float *cd, const char *ck, int nclick)
+static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, const char *page, const float *cx, const float *cy, const float *cd, const char *ck, const char *const *cs, int nclick)
 {
     ULONGLONG t_start = GetTickCount64();
     static nk_gpu_t gpu;
@@ -254,6 +367,40 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
     for (int i = 0; i < nclick; i++)
     {
         if (ck[i] == 'w') { nk_wheel(cx[i], cy[i], 0.0f, cd[i]); }
+        else if (ck[i] == 't')
+        {
+            /* One code point per keystroke, each followed by a full offscreen frame, like a real typist. */
+            double edit_ms = 0.0, paint_ms = 0.0, worst = 0.0;
+            int keys = 0;
+            for (const char *p = cs[i]; *p;)
+            {
+                char cp[8] = { 0 };
+                int n = 1;
+                while (n < 4 && ((unsigned char)p[n] & 0xC0) == 0x80) { n++; }
+                memcpy(cp, p, (size_t)n);
+                p += n;
+                double t0 = now_ms();
+                nk_text_input(cp);
+                double t1 = now_ms();
+                double pm = headless_render(&gpu, vg, app, &ag, w, h, NULL);
+                edit_ms += t1 - t0;
+                paint_ms += pm;
+                worst = (t1 - t0 + pm) > worst ? (t1 - t0 + pm) : worst;
+                keys++;
+            }
+            if (keys) { printf("--type: %d keys, per key: edit %.3f ms + layout/paint %.3f ms (worst %.3f ms)\n", keys, edit_ms / keys, paint_ms / keys, worst); }
+        }
+        else if (ck[i] == 'k')
+        {
+            unsigned mods;
+            nk_key_t key = parse_key(cs[i], &mods);
+            if (key == NK_KEY_NONE) { fprintf(stderr, "--key: unknown key '%s'\n", cs[i]); }
+            double t0 = now_ms();
+            nk_key_down(key, mods, NULL);
+            double t1 = now_ms();
+            double pm = headless_render(&gpu, vg, app, &ag, w, h, NULL);
+            printf("--key %s: %.3f ms + layout/paint %.3f ms\n", cs[i], t1 - t0, pm);
+        }
         else if (ck[i] == 'd')
         {
             nk_pointer_move(cx[i], cy[i]); nk_pointer_down(cx[i], cy[i]);
@@ -263,16 +410,7 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
         else { nk_pointer_move(cx[i], cy[i]); nk_pointer_down(cx[i], cy[i]); nk_pointer_up(cx[i], cy[i]); }
         nk_layout((float)w, (float)h);
     }
-    const float clear[4] = { 1, 1, 1, 1 };
-    WGPUTextureView v = nk_gpu_begin_frame(&gpu);
-    nvg_wgpu_set_target(vg, v, w, h, clear);
-    nvgBeginFrame(vg, (float)w, (float)h, 1.0f);
-    nk_layout((float)w, (float)h);
-    if (app->frame) { app->frame(&ag, 1.0f, 0.7, app->user_data); }
-    nk_paint();
-    nvgEndFrame(vg);
-    nk_gpu_save_frame_bmp(&gpu, out);
-    nk_gpu_end_frame(&gpu);
+    headless_render(&gpu, vg, app, &ag, w, h, out);
     PROCESS_MEMORY_COUNTERS m; GetProcessMemoryInfo(GetCurrentProcess(), &m, sizeof(m));
     printf("peak working set: %.1f MB, process time to frame: %llu ms\n", m.PeakWorkingSetSize / 1048576.0, (unsigned long long)(GetTickCount64() - t_start));
     return 0;
@@ -293,6 +431,7 @@ int main(int argc, char **argv)
     int sw = win_w, sh = win_h, nclick = 0;
     float cx[HOST_MAX_CLICKS], cy[HOST_MAX_CLICKS], cd[HOST_MAX_CLICKS];
     char ck[HOST_MAX_CLICKS];
+    const char *cs[HOST_MAX_CLICKS] = { 0 };
     for (int i = 1; i < argc; i++)
     {
         if (!strcmp(argv[i], "--touch")) { nk_set_touch_input(true); continue; }
@@ -302,6 +441,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--size")) { sscanf(argv[++i], "%dx%d", &sw, &sh); }
         else if (!strcmp(argv[i], "--page")) { page = argv[++i]; }
         else if (!strcmp(argv[i], "--click") && nclick < HOST_MAX_CLICKS) { ck[nclick] = 'c'; sscanf(argv[++i], "%f,%f", &cx[nclick], &cy[nclick]); nclick++; }
+        else if ((!strcmp(argv[i], "--type") || !strcmp(argv[i], "--key")) && nclick < HOST_MAX_CLICKS)
+        {
+            ck[nclick] = argv[i][2] == 't' ? 't' : 'k';
+            cs[nclick++] = argv[++i];
+        }
         else if ((!strcmp(argv[i], "--wheel") || !strcmp(argv[i], "--drag")) && nclick < HOST_MAX_CLICKS)
         {
             ck[nclick] = argv[i][2];
@@ -310,7 +454,7 @@ int main(int argc, char **argv)
             nclick++;
         }
     }
-    if (headless) { return run_headless(app, headless, sw, sh, page, cx, cy, cd, ck, nclick); }
+    if (headless) { return run_headless(app, headless, sw, sh, page, cx, cy, cd, ck, cs, nclick); }
     nk_trace("main entered");
     static nk_gpu_t gpu;
     nk_gpu_start(&gpu); /* adapter + device (~200 ms) init on a worker thread while we set up the window */
@@ -391,7 +535,10 @@ int main(int argc, char **argv)
         SDL_Event e;
         bool dirty = false;
         /* An app whose frame hook returns true animates: wake every ms and let vsync (Fifo) pace the frames. */
-        if (!(host.animating ? SDL_WaitEventTimeout(&e, 1) : SDL_WaitEvent(&e))) { if (host.animating) { frame(&host, NULL); continue; } break; }
+        /* A focused text field needs a frame at each caret blink (~2/s), not continuous rendering. */
+        int wake = nk_wake_ms();
+        bool got = host.animating ? SDL_WaitEventTimeout(&e, 1) : (wake >= 0 ? SDL_WaitEventTimeout(&e, wake) : SDL_WaitEvent(&e));
+        if (!got) { if (host.animating || wake >= 0) { frame(&host, NULL); continue; } break; }
         do
         {
             if (nk_post_dispatch(&e)) { dirty = true; continue; }
@@ -413,6 +560,8 @@ int main(int argc, char **argv)
                 if (e.button.button == SDL_BUTTON_LEFT) { drag_canvas = NULL; dirty |= nk_pointer_up(e.button.x, e.button.y); }
                 break;
             case SDL_EVENT_WINDOW_MOUSE_LEAVE: dirty |= nk_pointer_leave(); break;
+            case SDL_EVENT_KEY_DOWN: dirty |= handle_key(e.key.key, e.key.mod); break;
+            case SDL_EVENT_TEXT_INPUT: dirty |= nk_text_input(e.text.text); break;
             case SDL_EVENT_MOUSE_WHEEL:
             {
                 /* SDL: positive y = away from the user = scroll up. ~3 lines of 16 px per notch, as browsers. */
@@ -423,6 +572,7 @@ int main(int argc, char **argv)
             default: break;
             }
         } while (SDL_PollEvent(&e));
+        sync_text_input(win);
         if (dirty || host.animating) { frame(&host, NULL); }
     }
     SDL_RemoveEventWatch(on_event, &host);

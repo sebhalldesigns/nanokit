@@ -26,11 +26,13 @@
 #include <layout/layout.h>
 #include <js/js.h>
 #include <scroll/scroll.h>
+#include <edit/edit.h>
 
 #include <yoga/Yoga.h>
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /***************************************************************
@@ -43,6 +45,7 @@
 #define ROOT_FONT_PX 16.0f
 #define TOUCH_SLOP   8.0f      /* px a touch may move before it becomes a scroll */
 #define TOUCH_ARM_MS 100.0     /* a touch shows :active only after resting this long */
+#define BLINK_MS     530.0     /* caret on/off half-period */
 
 /***************************************************************
 ** MARK: TYPEDEFS
@@ -86,6 +89,12 @@ static char g_text[TEXT_POOL];
 static uint32_t g_text_used;
 static YGConfigRef g_config;
 static YGNodeRef g_root;
+
+/* Text fields: the focused <input>/<textarea>, caret blink epoch, mouse-drag selection. */
+static nk_node_t g_focus = NK_NODE_NONE;
+static double g_blink_ms;
+static bool g_edit_drag;
+static bool g_native_edit;      /* a native editor draws the focused field's text (iOS) */
 
 /* Touch input (nk_set_touch_input): a press becomes either a tap or a drag-scroll. */
 static bool g_touch;
@@ -397,6 +406,32 @@ static void emit_text_leaf(YGNodeRef parent, nk_node_t el, nk_node_t first, nk_n
     YGNodeInsertChild(parent, y, YGNodeGetChildCount(parent));
 }
 
+static bool is_field(nk_node_t n)
+{
+    return n < g_dom.node_count && (g_dom.nodes[n].tag == NK_TAG_INPUT || g_dom.nodes[n].tag == NK_TAG_TEXTAREA);
+}
+
+static int attr_int(nk_node_t n, const char *name, int def)
+{
+    const char *a = nk_dom_attr(&g_dom, n, name);
+    int v = a ? atoi(a) : 0;
+    return v > 0 ? v : def;
+}
+
+/* Intrinsic content size of a field, as browsers: `size`/`cols` characters wide, `rows` lines high. */
+static YGSize measure_field(YGNodeConstRef node, float width, YGMeasureMode wm, float height, YGMeasureMode hm)
+{
+    const box_t *b = YGNodeGetContext(node);
+    bool ta = g_dom.nodes[b->owner].tag == NK_TAG_TEXTAREA;
+    float fs = font_px(b->owner), lh = line_height_px(b->owner);
+    YGSize out;
+    out.width = (float)attr_int(b->owner, ta ? "cols" : "size", 20) * fs * 0.5f;
+    out.height = (float)(ta ? attr_int(b->owner, "rows", 2) : 1) * lh;
+    if (wm == YGMeasureModeExactly || (wm == YGMeasureModeAtMost && out.width > width)) { out.width = width; }
+    if (hm == YGMeasureModeExactly || (hm == YGMeasureModeAtMost && out.height > height)) { out.height = height; }
+    return out;
+}
+
 static YGNodeRef build_element(nk_node_t el)
 {
     const nk_css_value_t *disp = &g_style[el].v[NK_PROP_DISPLAY];
@@ -414,6 +449,13 @@ static YGNodeRef build_element(nk_node_t el)
         return NULL;
     }
     apply_style(y, el);
+    if (is_field(el))
+    {
+        /* A leaf: its text is painted by the edit module and never changes its size. */
+        YGNodeStyleSetOverflow(y, YGOverflowVisible);
+        YGNodeSetMeasureFunc(y, measure_field);
+        return y;
+    }
     box->scroll = YGNodeStyleGetOverflow(y) == YGOverflowScroll;
 
     nk_node_t c = g_dom.nodes[el].first_child;
@@ -541,6 +583,62 @@ static NVGcolor color_of(uint32_t rgba)
     return nvgRGBA((rgba >> 24) & 255, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255);
 }
 
+static int font_id(nk_node_t el)
+{
+    const nk_css_value_t *w = &g_style[el].v[NK_PROP_FONT_WEIGHT];
+    bool bold = (w->unit == NK_UNIT_KEYWORD && w->kw == NK_KW_BOLD) || (w->unit == NK_UNIT_NUMBER && w->num >= 600.0f);
+    return (bold && g_font_bold >= 0) ? g_font_bold : g_font_regular;
+}
+
+/* Content-box offset (from the border box) and edit view of a laid-out field box. */
+static void field_view(const box_t *b, edit_view_t *v, float *cx, float *cy)
+{
+    YGNodeRef y = b->y;
+    float l = YGNodeLayoutGetBorder(y, YGEdgeLeft) + YGNodeLayoutGetPadding(y, YGEdgeLeft);
+    float t = YGNodeLayoutGetBorder(y, YGEdgeTop) + YGNodeLayoutGetPadding(y, YGEdgeTop);
+    float r = YGNodeLayoutGetBorder(y, YGEdgeRight) + YGNodeLayoutGetPadding(y, YGEdgeRight);
+    float bt = YGNodeLayoutGetBorder(y, YGEdgeBottom) + YGNodeLayoutGetPadding(y, YGEdgeBottom);
+    v->vg = g_vg;
+    v->w = fmaxf(0.0f, YGNodeLayoutGetWidth(y) - l - r);
+    v->h = fmaxf(0.0f, YGNodeLayoutGetHeight(y) - t - bt);
+    v->font = font_id(b->owner);
+    v->size = font_px(b->owner);
+    v->lh = line_height_px(b->owner);
+    v->pl = YGNodeLayoutGetPadding(y, YGEdgeLeft);
+    v->pt = YGNodeLayoutGetPadding(y, YGEdgeTop);
+    v->pr = YGNodeLayoutGetPadding(y, YGEdgeRight);
+    v->pb = YGNodeLayoutGetPadding(y, YGEdgeBottom);
+    *cx = l;
+    *cy = t;
+}
+
+static uint32_t text_rgba(nk_node_t el)
+{
+    const nk_css_value_t *c = &g_style[el].v[NK_PROP_COLOR];
+    return c->unit == NK_UNIT_COLOR ? c->rgba : 0x000000FF;
+}
+
+static bool caret_phase_on(void)
+{
+    return fmod(scroll_now_ms() - g_blink_ms, 2.0 * BLINK_MS) < BLINK_MS;
+}
+
+static void paint_field(const box_t *b, float x, float y)
+{
+    edit_view_t v;
+    float cx, cy;
+    field_view(b, &v, &cx, &cy);
+    edit_field_t *f = edit_field(b->owner, true);
+    if (!f)
+    {
+        return;
+    }
+    bool focused = b->owner == g_focus;
+    bool native = focused && g_native_edit;
+    edit_paint(f, &v, x + cx, y + cy, color_of(text_rgba(b->owner)), nk_dom_attr(&g_dom, b->owner, "placeholder"),
+               focused, caret_phase_on(), !native);
+}
+
 /* Thin rounded scrollbar thumb, shown briefly after the container scrolled (overlay style). */
 static void paint_indicator(nk_node_t n, float x, float y)
 {
@@ -658,6 +756,11 @@ static void paint_box(YGNodeRef y, float ox, float oy)
                 nvgFill(g_vg);
             }
         }
+    }
+
+    if (is_field(b->owner))
+    {
+        paint_field(b, x, yy);
     }
 
     const nk_css_value_t *ic = &s->v[NK_PROP_NK_ICON];
@@ -801,6 +904,10 @@ bool nk_load_html(const char *html, size_t len)
     g_sheet.pool_used = g_base.pool;
     nk_dom_init(&g_dom);
     scroll_reset_all();
+    edit_reset_all();
+    g_focus = NK_NODE_NONE;
+    g_edit_drag = false;
+    nk_style_set_focus(NK_NODE_NONE);
     g_tp.down = false;
     bool ok = nk_html_parse(&g_dom, html, len);
 
@@ -890,6 +997,11 @@ static nk_node_t action_node(nk_node_t n)
 /* Styles depend on hover/active state: recompute and rebuild the (small) tree. */
 static void restyle(void)
 {
+    if (g_focus != NK_NODE_NONE && !nk_dom_attached(&g_dom, g_focus))
+    {
+        g_focus = NK_NODE_NONE;     /* the focused field was removed: it just loses focus */
+        nk_style_set_focus(NK_NODE_NONE);
+    }
     nk_style_resolve(&g_dom, &g_sheet, g_ua_rules, g_hover, g_active, g_style);
     reset_tree();
     g_root = build_element(0);
@@ -931,8 +1043,81 @@ static void touch_cancel(void)
     g_tp.node = g_tp.scroller = NK_NODE_NONE;
 }
 
+/* Move focus to field n (NK_NODE_NONE: blur), firing change + blur on the old field and focus on the
+   new one. JS may move focus again from inside those handlers; the last call wins. */
+static void focus_set(nk_node_t n)
+{
+    if (n != NK_NODE_NONE && !is_field(n))
+    {
+        return;
+    }
+    if (n == g_focus)
+    {
+        return;
+    }
+    nk_node_t old = g_focus;
+    g_focus = n;
+    g_edit_drag = false;
+    g_blink_ms = scroll_now_ms();
+    if (n != NK_NODE_NONE)
+    {
+        edit_field_t *f = edit_field(n, true);
+        if (f)
+        {
+            f->start_ver = f->ver;
+            f->reveal = true;
+        }
+    }
+    nk_style_set_focus(g_focus);
+    restyle();
+    if (old != NK_NODE_NONE)
+    {
+        edit_field_t *of = edit_field(old, false);
+        if (of && of->ver != of->start_ver)
+        {
+            of->start_ver = of->ver;
+            nk_js_fire(EV_CHANGE, old, NULL, 0, NULL);
+        }
+        nk_js_fire(EV_BLUR, old, NULL, 0, NULL);
+    }
+    if (n != NK_NODE_NONE && g_focus == n)
+    {
+        nk_js_fire(EV_FOCUS, n, NULL, 0, NULL);
+    }
+}
+
+/* Pointer at page (px,py) over focused field: place the caret / extend the selection. */
+static void field_pointer(float px, float py, bool extend)
+{
+    box_t *b = g_focus == NK_NODE_NONE ? NULL : box_of_node(g_focus);
+    edit_field_t *f = b ? edit_field(g_focus, true) : NULL;
+    if (!f)
+    {
+        return;
+    }
+    edit_view_t v;
+    float cx, cy, bx, by;
+    field_view(b, &v, &cx, &cy);
+    box_page_pos(b, &bx, &by);
+    edit_click(f, &v, px - bx - cx, py - by - cy, extend);
+    g_blink_ms = scroll_now_ms();
+}
+
+/* Value changed by the user: fire `input`, then apply any DOM changes the handlers made. */
+static void field_changed(nk_node_t n)
+{
+    g_blink_ms = scroll_now_ms();
+    nk_js_fire(EV_INPUT, n, NULL, 0, NULL);
+    nk_layout_refresh();
+}
+
 bool nk_pointer_move(float x, float y)
 {
+    if (g_edit_drag && g_focus != NK_NODE_NONE)
+    {
+        field_pointer(x, y, true);
+        return true;
+    }
     if (g_touch && g_tp.down)
     {
         if (g_tp.dragging)
@@ -973,7 +1158,16 @@ bool nk_pointer_down(float x, float y)
         return nk_js_pointer_down(n, x, y) | changed;
     }
     bool changed = set_state(n, n);
-    return nk_js_pointer_down(n, x, y) | changed;
+    changed |= nk_js_pointer_down(n, x, y);
+    /* Mouse: a press focuses (or blurs) right away and places the caret; dragging selects. */
+    nk_node_t prev = g_focus;
+    focus_set(is_field(n) ? n : NK_NODE_NONE);
+    if (g_focus != NK_NODE_NONE && g_focus == n)
+    {
+        field_pointer(x, y, false);
+        g_edit_drag = true;
+    }
+    return changed | (prev != g_focus) | (g_focus != NK_NODE_NONE);
 }
 
 bool nk_pointer_up(float x, float y)
@@ -988,9 +1182,15 @@ bool nk_pointer_up(float x, float y)
             scroll_drag_end();
             return true;
         }
-        /* A tap released before :active showed still clicks. */
+        /* A tap released before :active showed still clicks. A tap (not a scroll) focuses. */
         g_active = pressed;
+        focus_set(is_field(pressed) ? pressed : NK_NODE_NONE);
+        if (g_focus != NK_NODE_NONE && g_focus == pressed)
+        {
+            field_pointer(x, y, false);
+        }
     }
+    g_edit_drag = false;
     nk_node_t down = action_node(g_active);
     nk_node_t up = action_node(element_at(x, y));
     nk_node_t pressed = g_active, at = element_at(x, y);
@@ -1018,6 +1218,23 @@ bool nk_wheel(float x, float y, float dx, float dy)
     /* Innermost container that can still move that way; at an edge the wheel chains outward. */
     for (nk_node_t n = element_at(x, y); n != NK_NODE_NONE && n < g_dom.node_count; n = g_dom.nodes[n].parent)
     {
+        if (is_field(n))
+        {
+            box_t *fb = box_of_node(n);
+            edit_field_t *f = fb ? edit_field(n, true) : NULL;
+            edit_view_t v;
+            float cx, cy;
+            if (f)
+            {
+                field_view(fb, &v, &cx, &cy);
+                f->reveal = false;
+                if (edit_scroll(f, &v, dy))
+                {
+                    return true;
+                }
+            }
+            continue;
+        }
         const scroll_t *s = scroll_of(n);
         if (s->on && scroll_set(n, s->x + (s->ax ? dx : 0.0f), s->y + (s->ay ? dy : 0.0f)))
         {
@@ -1093,8 +1310,8 @@ void nk_layout_gc(bool full)
     static uint8_t keep[NK_DOM_MAX_NODES];
     memset(keep, 0, sizeof keep);
     nk_js_gc_roots(keep, full);
-    nk_node_t held[4] = { g_hover, g_active, g_tp.node, g_tp.scroller };
-    for (int i = 0; i < 4; i++)
+    nk_node_t held[5] = { g_hover, g_active, g_tp.node, g_tp.scroller, g_focus };
+    for (int i = 0; i < 5; i++)
     {
         if (held[i] < NK_DOM_MAX_NODES) { keep[held[i]] = 1; }
     }
@@ -1102,7 +1319,7 @@ void nk_layout_gc(bool full)
     {
         for (nk_node_t n = 0; n < g_dom.node_count; n++)
         {
-            if (g_dom.nodes[n].tag == NK_TAG_FREE) { scroll_reset(n); }
+            if (g_dom.nodes[n].tag == NK_TAG_FREE) { scroll_reset(n); edit_forget(n); }
         }
     }
 }
@@ -1294,4 +1511,238 @@ void nk_paint(void)
     {
         paint_box(g_root, 0, 0);
     }
+}
+
+/***************************************************************
+** MARK: PUBLIC FUNCTIONS (text input)
+***************************************************************/
+
+static bool name_eqi(const char *a, const char *b)
+{
+    for (; *a && *b; a++, b++)
+    {
+        char x = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a, y = (*b >= 'A' && *b <= 'Z') ? (char)(*b + 32) : *b;
+        if (x != y) { return false; }
+    }
+    return *a == *b;
+}
+
+static const char *const g_key_names[NK_KEY_COUNT] = {
+    "", "Enter", "Escape", "Backspace", "Delete", "Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
+    "Home", "End", "PageUp", "PageDown", "a", "c", "v", "x", "z",
+};
+
+const char *nk_key_name(nk_key_t key)
+{
+    return (key > NK_KEY_NONE && key < NK_KEY_COUNT) ? g_key_names[key] : "";
+}
+
+nk_key_t nk_key_from_name(const char *name)
+{
+    static const struct { const char *n; nk_key_t k; } alias[] = {
+        { "Left", NK_KEY_LEFT }, { "Right", NK_KEY_RIGHT }, { "Up", NK_KEY_UP }, { "Down", NK_KEY_DOWN },
+        { "Esc", NK_KEY_ESCAPE }, { "Return", NK_KEY_ENTER }, { "Del", NK_KEY_DELETE },
+    };
+    if (!name)
+    {
+        return NK_KEY_NONE;
+    }
+    for (int k = 1; k < NK_KEY_COUNT; k++)
+    {
+        if (name_eqi(name, g_key_names[k])) { return (nk_key_t)k; }
+    }
+    for (size_t i = 0; i < sizeof alias / sizeof alias[0]; i++)
+    {
+        if (name_eqi(name, alias[i].n)) { return alias[i].k; }
+    }
+    return NK_KEY_NONE;
+}
+
+/* Box, field and view of the focused field; false if nothing is focused or it is not laid out. */
+static bool focused_field(box_t **ob, edit_field_t **of, edit_view_t *v)
+{
+    box_t *b = g_focus == NK_NODE_NONE ? NULL : box_of_node(g_focus);
+    edit_field_t *f = b ? edit_field(g_focus, true) : NULL;
+    if (!f)
+    {
+        return false;
+    }
+    float cx, cy;
+    field_view(b, v, &cx, &cy);
+    *ob = b;
+    *of = f;
+    return true;
+}
+
+bool nk_key_down(nk_key_t key, unsigned mods, bool *prevented)
+{
+    bool prev = false;
+    nk_js_fire(EV_KEYDOWN, g_focus != NK_NODE_NONE ? g_focus : 0, nk_key_name(key), mods, &prev);
+    bool redraw = nk_layout_refresh();
+    if (prevented)
+    {
+        *prevented = prev;
+    }
+    box_t *b;
+    edit_field_t *f;
+    edit_view_t v;
+    if (prev || !focused_field(&b, &f, &v))
+    {
+        return redraw;
+    }
+    bool shift = (mods & NK_MOD_SHIFT) != 0, ctrl = (mods & NK_MOD_CTRL) != 0;
+    edit_key_t ek = EDIT_KEY_NONE;
+    switch (key)
+    {
+    case NK_KEY_ENTER: ek = EDIT_KEY_ENTER; break;
+    case NK_KEY_BACKSPACE: ek = EDIT_KEY_BACKSPACE; break;
+    case NK_KEY_DELETE: ek = EDIT_KEY_DELETE; break;
+    case NK_KEY_LEFT: ek = EDIT_KEY_LEFT; break;
+    case NK_KEY_RIGHT: ek = EDIT_KEY_RIGHT; break;
+    case NK_KEY_UP: ek = EDIT_KEY_UP; break;
+    case NK_KEY_DOWN: ek = EDIT_KEY_DOWN; break;
+    case NK_KEY_HOME: ek = EDIT_KEY_HOME; break;
+    case NK_KEY_END: ek = EDIT_KEY_END; break;
+    case NK_KEY_PAGE_UP: ek = EDIT_KEY_PAGE_UP; break;
+    case NK_KEY_PAGE_DOWN: ek = EDIT_KEY_PAGE_DOWN; break;
+    case NK_KEY_A: ek = ctrl ? EDIT_KEY_SELECT_ALL : EDIT_KEY_NONE; break;
+    default: break;
+    }
+    int r = edit_key(f, &v, ek, shift, ctrl);
+    if (r)
+    {
+        g_blink_ms = scroll_now_ms();
+    }
+    if (r == 2)
+    {
+        field_changed(g_focus);
+    }
+    return redraw || r != 0;
+}
+
+bool nk_text_input(const char *utf8)
+{
+    box_t *b;
+    edit_field_t *f;
+    edit_view_t v;
+    if (!utf8 || !focused_field(&b, &f, &v))
+    {
+        return false;
+    }
+    if (!edit_insert(f, utf8, strlen(utf8)))
+    {
+        return false;
+    }
+    field_changed(g_focus);
+    return true;
+}
+
+const char *nk_selection_text(size_t *len)
+{
+    edit_field_t *f = g_focus == NK_NODE_NONE ? NULL : edit_field(g_focus, true);
+    uint32_t n = 0;
+    const char *s = f && !f->password ? edit_selection(f, &n) : NULL;
+    if (len) { *len = n; }
+    return n ? s : NULL;
+}
+
+bool nk_focus_info(nk_focus_info_t *out)
+{
+    memset(out, 0, sizeof *out);
+    box_t *b;
+    edit_field_t *f;
+    edit_view_t v;
+    if (!focused_field(&b, &f, &v))
+    {
+        return false;
+    }
+    float cx, cy, bx, by;
+    field_view(b, &v, &cx, &cy);
+    box_page_pos(b, &bx, &by);
+    out->kind = f->multiline ? NK_FIELD_TEXTAREA : (f->password ? NK_FIELD_PASSWORD : NK_FIELD_TEXT);
+    out->content = (nk_rect_t){ bx + cx, by + cy, v.w, v.h };
+    out->font_size = v.size;
+    out->line_height = v.lh;
+    out->color = text_rgba(g_focus);
+    out->value = f->buf ? f->buf : "";
+    out->len = f->len;
+    out->version = f->ver;
+    out->placeholder = nk_dom_attr(&g_dom, g_focus, "placeholder");
+    return true;
+}
+
+bool nk_focus_set_value(const char *utf8)
+{
+    edit_field_t *f = g_focus == NK_NODE_NONE ? NULL : edit_field(g_focus, true);
+    if (!f || !utf8)
+    {
+        return false;
+    }
+    size_t len = strlen(utf8);
+    if (len == f->len && f->buf && !memcmp(f->buf, utf8, len))
+    {
+        return false;
+    }
+    float sy = f->sy;
+    edit_set_value(f, utf8, len);
+    f->sy = sy;
+    field_changed(g_focus);
+    return true;
+}
+
+bool nk_blur(void)
+{
+    if (g_focus == NK_NODE_NONE)
+    {
+        return false;
+    }
+    focus_set(NK_NODE_NONE);
+    nk_layout_refresh();
+    return true;
+}
+
+void nk_set_native_text_editing(bool on)
+{
+    g_native_edit = on;
+}
+
+int nk_wake_ms(void)
+{
+    if (g_focus == NK_NODE_NONE || g_native_edit)
+    {
+        return -1;
+    }
+    double phase = fmod(scroll_now_ms() - g_blink_ms, BLINK_MS);
+    return (int)(BLINK_MS - phase) + 1;
+}
+
+const char *nk_layout_value(nk_node_t n, size_t *len)
+{
+    edit_field_t *f = is_field(n) ? edit_field(n, true) : NULL;
+    if (!f)
+    {
+        return NULL;
+    }
+    *len = f->len;
+    return f->buf ? f->buf : "";
+}
+
+void nk_layout_set_value(nk_node_t n, const char *s, size_t len)
+{
+    edit_field_t *f = is_field(n) ? edit_field(n, true) : NULL;
+    if (f)
+    {
+        edit_set_value(f, s, len);
+        f->start_ver = f->ver;      /* a script write is not a user change: no change event for it */
+    }
+}
+
+void nk_layout_focus(nk_node_t n)
+{
+    focus_set(n);
+}
+
+nk_node_t nk_layout_focused(void)
+{
+    return g_focus;
 }

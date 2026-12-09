@@ -24,6 +24,7 @@ extern "C" {
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <nanovg.h>
 #include <nk_app.h>
 
@@ -88,6 +89,52 @@ bool nk_scroll_info(int h, nk_rect_t *viewport, float *content_w, float *content
 /* Set the offset directly, bypassing physics. NOT clamped, so a native scroll view can rubber-band
    (content simply shifts inside the clip); the next relayout clamps it. Returns true if a redraw is needed. */
 bool nk_scroll_set(int h, float off_x, float off_y);
+
+/* ---- Text input: <input type=text|password> and <textarea>. A press on one focuses it (anything else
+   blurs); the focused field takes keys and text. Hosts start the platform's text input while
+   nk_focus_info() reports a field. ---- */
+typedef enum
+{
+    NK_KEY_NONE, NK_KEY_ENTER, NK_KEY_ESCAPE, NK_KEY_BACKSPACE, NK_KEY_DELETE, NK_KEY_TAB,
+    NK_KEY_LEFT, NK_KEY_RIGHT, NK_KEY_UP, NK_KEY_DOWN, NK_KEY_HOME, NK_KEY_END,
+    NK_KEY_PAGE_UP, NK_KEY_PAGE_DOWN, NK_KEY_A, NK_KEY_C, NK_KEY_V, NK_KEY_X, NK_KEY_Z, NK_KEY_COUNT
+} nk_key_t;
+enum { NK_MOD_SHIFT = 1, NK_MOD_CTRL = 2, NK_MOD_ALT = 4 };
+
+/* A key press: fires JS keydown (event.key = nk_key_name) at the focused element (else the body), then,
+   unless a handler called preventDefault (*prevented, may be NULL), edits the focused field: caret moves,
+   shift selects, Ctrl+arrows/Backspace/Delete by word, Ctrl+A selects all, Enter adds a newline in a
+   textarea. Clipboard keys are the host's job (nk_selection_text + nk_text_input). True: redraw. */
+bool nk_key_down(nk_key_t key, unsigned mods, bool *prevented);
+/* Committed text (UTF-8) from the platform: replaces the selection of the focused field, fires `input`. */
+bool nk_text_input(const char *utf8);
+const char *nk_key_name(nk_key_t key);              /* DOM KeyboardEvent.key: "Enter", "ArrowLeft", "a"... */
+nk_key_t nk_key_from_name(const char *name);         /* inverse, also accepts "Left", "Up"...; NONE if unknown */
+/* Selected text of the focused field (not NUL-terminated; valid until the next edit), or NULL. Passwords: NULL. */
+const char *nk_selection_text(size_t *len);
+
+typedef enum { NK_FIELD_NONE, NK_FIELD_TEXT, NK_FIELD_PASSWORD, NK_FIELD_TEXTAREA } nk_field_kind_t;
+typedef struct
+{
+    nk_field_kind_t kind;
+    nk_rect_t content;          /* content box in page units, after ancestors' scroll offsets */
+    float font_size, line_height;
+    uint32_t color;             /* text colour 0xRRGGBBAA */
+    const char *value;          /* valid until the next edit */
+    size_t len;
+    uint32_t version;           /* changes whenever the value changes (typing, JS, nk_focus_set_value) */
+    const char *placeholder;    /* or NULL */
+} nk_focus_info_t;
+/* The focused field, if any (kind NONE and false otherwise). */
+bool nk_focus_info(nk_focus_info_t *out);
+/* A native editor (iOS overlay) changed the focused field's text: store it and fire `input`. */
+bool nk_focus_set_value(const char *utf8);
+bool nk_blur(void);                                  /* blur the focused field (fires change/blur) */
+/* On: the host shows a native editor over the focused field, so nanokit draws neither its text nor a caret. */
+void nk_set_native_text_editing(bool on);
+/* Milliseconds until nanokit needs another frame without any input (the caret blink), or -1 for never.
+   Hosts that sleep in their event loop wait at most this long. */
+int nk_wake_ms(void);
 
 /* Clicking an element (or a descendant) that has a data-action="name" attribute calls this
    with "name". Hosts implement window-minimize / window-maximize / window-close etc. */

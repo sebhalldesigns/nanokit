@@ -30,6 +30,9 @@ extern "C" {
 ** MARK: CONSTANTS & MACROS
 ***************************************************************/
 
+/* Event types, in the order of the prelude's TYPES table. */
+enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_INPUT, EV_CHANGE, EV_FOCUS, EV_BLUR, EV_KEYDOWN, EV_COUNT };
+
 /***************************************************************
 ** MARK: TYPEDEFS
 ***************************************************************/
@@ -53,6 +56,10 @@ bool nk_js_take_dirty(void);
 bool nk_js_pointer_down(nk_node_t n, float x, float y);
 bool nk_js_pointer_move(nk_node_t n, float x, float y);
 bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y);
+
+/* Fire one of the EV_* events at target (focus/blur don't bubble). key/mods for keydown (key may be NULL).
+   *prevented (may be NULL) is set if a handler called preventDefault. True if any listener could run. */
+bool nk_js_fire(int type, nk_node_t target, const char *key, unsigned mods, bool *prevented);
 
 /* Node reclamation: true if JS detached nodes since the last collection. nk_js_gc_roots sets
    keep[n] for every node a live JS wrapper refers to; with `full` it first lets wrappers of

@@ -91,6 +91,8 @@ static const dom_tag_map_t tag_map[] = {
     {"span", KIND_NODE, NK_TAG_SPAN},
     {"button", KIND_NODE, NK_TAG_BUTTON},
     {"canvas", KIND_NODE, NK_TAG_CANVAS},
+    {"input", KIND_VOID_NODE, NK_TAG_INPUT},
+    {"textarea", KIND_STYLE, NK_TAG_TEXTAREA},
     {"style", KIND_STYLE, NK_TAG_STYLE},
     {"script", KIND_STYLE, NK_TAG_SCRIPT},
     {"html", KIND_TRANSPARENT, NK_TAG_UNKNOWN},
@@ -664,10 +666,14 @@ static bool parse_open(dom_parser_t *ps)
         {
             return true;
         }
-        /* Body is raw text up to the matching "</style" / "</script", not parsed for tags. */
+        /* Body is raw text up to the matching "</style" / "</script" / "</textarea", not parsed for tags.
+           A textarea drops one leading newline, as in HTML. */
         size_t cb = ps->pos;
-        size_t ce = find_raw_end(s, len, cb, tag == NK_TAG_SCRIPT ? "script" : "style");
-        if (!pool_raw(dom, s, cb, ce, &dom->nodes[node].text))
+        size_t ce = find_raw_end(s, len, cb, tag == NK_TAG_SCRIPT ? "script" : (tag == NK_TAG_TEXTAREA ? "textarea" : "style"));
+        size_t tb = cb;
+        if (tag == NK_TAG_TEXTAREA && tb < ce && s[tb] == '\r') { tb++; }
+        if (tag == NK_TAG_TEXTAREA && tb < ce && s[tb] == '\n') { tb++; }
+        if (!pool_raw(dom, s, tb, ce, &dom->nodes[node].text))
         {
             return false;
         }

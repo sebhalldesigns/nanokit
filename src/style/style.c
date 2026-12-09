@@ -56,6 +56,8 @@ typedef struct
 ** MARK: STATIC VARIABLES
 ***************************************************************/
 
+static nk_node_t g_focus = NK_NODE_NONE;   /* :focus target (nk_style_set_focus) */
+
 /* Scratch for one node's matched rules. Static (not stack) because a
    sheet holds up to NK_CSS_MAX_RULES rules and the call is not reentrant. */
 static style_hit_t STYLE_HITS[NK_CSS_MAX_RULES];
@@ -158,6 +160,10 @@ static bool style_compound_match(const style_ctx_t *cx, const nk_compound_t *cp,
         return false;
     }
     if (cp->active && (cx->active == NK_NODE_NONE || !style_under_pointer(dom, cx->active, node)))
+    {
+        return false;
+    }
+    if (cp->focus && g_focus != node)
     {
         return false;
     }
@@ -406,6 +412,11 @@ void nk_style_resolve(const nk_dom_t *dom, const nk_sheet_t *sheet, uint32_t ua_
 
         style_resolve_font_size(st, parent_px);
     }
+}
+
+void nk_style_set_focus(nk_node_t n)
+{
+    g_focus = n;
 }
 
 bool nk_style_selector_match(const nk_dom_t *dom, const nk_sheet_t *sheet, const nk_selector_t *sel, nk_node_t node)

@@ -62,6 +62,8 @@ typedef enum
     NK_TAG_UNKNOWN, /* behaves as div */
     NK_TAG_SCRIPT,  /* text = raw script source; attributes kept (src) */
     NK_TAG_CANVAS,  /* host-rendered viewport (see nk_canvas_*) */
+    NK_TAG_INPUT,   /* <input type=text|password>: void, value in attributes/edit state */
+    NK_TAG_TEXTAREA,/* text = raw initial value (like STYLE); edited value in edit state */
     NK_TAG_FREE     /* recycled slot (on the free list, linked by next_sibling) */
 } nk_tag_t;
 

@@ -38,7 +38,6 @@
 #define JS_HEAP_LIMIT   (32u * 1024u * 1024u)
 #define JS_STACK_LIMIT  (512u * 1024u)
 
-enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_COUNT };
 
 /* The DOM-facing half of the environment is JS on top of a few id-based natives (`__nk`).
    Elements are wrapper objects around a node index, cached so === works. The text is
@@ -47,7 +46,7 @@ enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_COUNT };
 static const char prelude[] = JS_SRC(
 (function(){
 const N = __nk;
-const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click'];
+const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click', 'input', 'change', 'focus', 'blur', 'keydown'];
 const STYLE_PROPS = ['display','overflowX','overflowY','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','lineHeight','textAlign'];
 let els = new Map();
 let weak = new Map();
@@ -125,6 +124,13 @@ class Element {
   get scrollHeight() { return N.scroll(this._id, 3); }
   get clientWidth() { return N.scroll(this._id, 4); }
   get clientHeight() { return N.scroll(this._id, 5); }
+  get value() { const v = N.getValue(this._id); return v === undefined ? '' : v; }
+  set value(v) { N.setValue(this._id, String(v == null ? '' : v)); }
+  get placeholder() { return this.getAttribute('placeholder') || ''; }
+  set placeholder(v) { this.setAttribute('placeholder', v); }
+  get type() { const t = N.tag(this._id); return t === 'INPUT' ? (this.getAttribute('type') || 'text') : (t === 'TEXTAREA' ? 'textarea' : ''); }
+  focus() { N.focus(this._id); }
+  blur() { if (N.active() === this._id) N.focus(-1); }
   get classList() { return this._cl || (this._cl = new ClassList(this)); }
   get style() { return this._st || (this._st = new CSSStyle(this)); }
   getAttribute(n) { return N.getAttr(this._id, String(n).toLowerCase()); }
@@ -146,6 +152,7 @@ class Element {
 globalThis.document = {
   get body() { return wrap(0); },
   get documentElement() { return wrap(0); },
+  get activeElement() { const a = N.active(); return wrap(a < 0 ? 0 : a); },
   createElement(t) { return wrap(N.create(String(t).toLowerCase())); },
   getElementById(id) { return wrap(N.query('#' + id, false, 0)); },
   querySelector(s) { return wrap(N.query(String(s), false, 0)); },
@@ -181,16 +188,20 @@ globalThis.__sweep = () => {
   promote();
 };
 
-globalThis.__dispatch = (ti, id, x, y) => {
+globalThis.__dispatch = (ti, id, x, y, key, mods) => {
   const type = TYPES[ti];
   let stop = false;
-  const ev = { type, target: wrap(id), clientX: x, clientY: y, button: 0, pointerType: 'mouse', stopPropagation() { stop = true; }, preventDefault() {} };
-  for (let e = ev.target; e && !stop; e = e.parentElement) {
+  const ev = { type, target: wrap(id), clientX: x, clientY: y, button: 0, pointerType: 'mouse', defaultPrevented: false,
+    stopPropagation() { stop = true; }, preventDefault() { this.defaultPrevented = true; } };
+  if (key !== undefined) { ev.key = key; ev.shiftKey = !!(mods & 1); ev.ctrlKey = !!(mods & 2); ev.altKey = !!(mods & 4); ev.metaKey = false; }
+  const bubbles = type !== 'focus' && type !== 'blur';
+  for (let e = ev.target; e && !stop; e = bubbles ? e.parentElement : null) {
     const l = e._l && e._l[type];
     if (!l) continue;
     ev.currentTarget = e;
     for (const f of l.slice()) { try { f.call(e, ev); } catch (err) { console.error(err); } }
   }
+  return ev.defaultPrevented;
 };
 })();
 );
@@ -269,7 +280,8 @@ static void run_jobs(void)
 /* Element = anything that can be matched by a selector (not text, style, script...). */
 static bool is_element(nk_tag_t t)
 {
-    return t == NK_TAG_DIV || t == NK_TAG_P || t == NK_TAG_SPAN || t == NK_TAG_BUTTON || t == NK_TAG_CANVAS || t == NK_TAG_UNKNOWN;
+    return t == NK_TAG_DIV || t == NK_TAG_P || t == NK_TAG_SPAN || t == NK_TAG_BUTTON || t == NK_TAG_CANVAS ||
+           t == NK_TAG_INPUT || t == NK_TAG_TEXTAREA || t == NK_TAG_UNKNOWN;
 }
 
 /* __nk.query(selector, all, rootId): all ? [ids] : id | -1 */
@@ -330,7 +342,7 @@ static JSValue nat_query(JSContext *ctx, JSValueConst self, int argc, JSValueCon
 
 static JSValue nat_tag(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
-    static const char *const names[] = { "#root", "DIV", "P", "SPAN", "BUTTON", "STYLE", "LINK", "#text", "DIV", "SCRIPT", "CANVAS", "#free" };
+    static const char *const names[] = { "#root", "DIV", "P", "SPAN", "BUTTON", "STYLE", "LINK", "#text", "DIV", "SCRIPT", "CANVAS", "INPUT", "TEXTAREA", "#free" };
     nk_node_t n;
     (void)self; (void)argc;
     if (!js_id(ctx, argv[0], &n))
@@ -610,6 +622,54 @@ static JSValue nat_set_scroll(JSContext *ctx, JSValueConst self, int argc, JSVal
     return JS_UNDEFINED;
 }
 
+/* __nk.getValue(id): value of an <input>/<textarea>, else undefined */
+static JSValue nat_get_value(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    size_t len = 0;
+    (void)self; (void)argc;
+    const char *v = js_id(ctx, argv[0], &n) ? nk_layout_value(n, &len) : NULL;
+    return v ? JS_NewStringLen(ctx, v, len) : JS_UNDEFINED;
+}
+
+static JSValue nat_set_value(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    size_t len;
+    (void)self; (void)argc;
+    const char *v = JS_ToCStringLen(ctx, &len, argv[1]);
+    if (v && js_id(ctx, argv[0], &n))
+    {
+        nk_layout_set_value(n, v, len);
+        g_dirty = true;     /* repaint */
+    }
+    JS_FreeCString(ctx, v);
+    return JS_UNDEFINED;
+}
+
+/* __nk.focus(id | -1): focus a field, or blur with -1 */
+static JSValue nat_focus(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n = NK_NODE_NONE;
+    int32_t i = -1;
+    (void)self; (void)argc;
+    JS_ToInt32(ctx, &i, argv[0]);
+    if (i >= 0 && !js_id(ctx, argv[0], &n))
+    {
+        return JS_UNDEFINED;
+    }
+    nk_layout_focus(n);
+    g_dirty = true;
+    return JS_UNDEFINED;
+}
+
+static JSValue nat_active(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc; (void)argv;
+    nk_node_t n = nk_layout_focused();
+    return JS_NewInt32(ctx, n == NK_NODE_NONE ? -1 : (int32_t)n);
+}
+
 static JSValue nat_listen(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     int32_t i;
@@ -692,21 +752,32 @@ static bool eval_src(const char *src, size_t len, const char *name)
     return ok;
 }
 
-static bool dispatch(int type, nk_node_t target, float x, float y)
+static bool dispatch_ex(int type, nk_node_t target, float x, float y, const char *key, unsigned mods, bool *prevented)
 {
     if (!g_ctx || !g_listen[type] || target == NK_NODE_NONE)
     {
         return false;
     }
-    JSValue a[4] = { JS_NewInt32(g_ctx, type), JS_NewInt32(g_ctx, (int32_t)target), JS_NewFloat64(g_ctx, x), JS_NewFloat64(g_ctx, y) };
-    JSValue r = JS_Call(g_ctx, g_dispatch, JS_UNDEFINED, 4, a);
+    JSValue a[6] = { JS_NewInt32(g_ctx, type), JS_NewInt32(g_ctx, (int32_t)target), JS_NewFloat64(g_ctx, x), JS_NewFloat64(g_ctx, y),
+                     key ? JS_NewString(g_ctx, key) : JS_UNDEFINED, JS_NewInt32(g_ctx, (int32_t)mods) };
+    JSValue r = JS_Call(g_ctx, g_dispatch, JS_UNDEFINED, 6, a);
     if (JS_IsException(r))
     {
         report_exception(g_ctx);
     }
+    else if (prevented)
+    {
+        *prevented = JS_ToBool(g_ctx, r);
+    }
+    JS_FreeValue(g_ctx, a[4]);
     JS_FreeValue(g_ctx, r);
     run_jobs();
     return true;
+}
+
+static bool dispatch(int type, nk_node_t target, float x, float y)
+{
+    return dispatch_ex(type, target, x, y, NULL, 0, NULL);
 }
 
 static nk_node_t common_ancestor(nk_node_t a, nk_node_t b)
@@ -758,6 +829,8 @@ bool nk_js_init(void)
         { "children", nat_children, 1 }, { "setHTML", nat_set_html, 2 }, { "parentRaw", nat_parent_raw, 1 },
         { "attached", nat_attached, 1 }, { "pin", nat_pin, 1 }, { "unpin", nat_unpin, 1 },
         { "scroll", nat_scroll, 2 }, { "setScroll", nat_set_scroll, 3 },
+        { "getValue", nat_get_value, 1 }, { "setValue", nat_set_value, 2 }, { "focus", nat_focus, 1 },
+        { "active", nat_active, 0 },
     };
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue nk = JS_NewObject(g_ctx);
@@ -923,6 +996,19 @@ bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y)
         dispatch(EV_CLICK, common_ancestor(pressed, at), x, y);
     }
     return nk_layout_refresh();
+}
+
+bool nk_js_fire(int type, nk_node_t target, const char *key, unsigned mods, bool *prevented)
+{
+    if (prevented)
+    {
+        *prevented = false;
+    }
+    if (type < 0 || type >= EV_COUNT)
+    {
+        return false;
+    }
+    return dispatch_ex(type, target, 0.0f, 0.0f, key, mods, prevented);
 }
 
 bool nk_js_gc_wanted(void)

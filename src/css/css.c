@@ -468,6 +468,14 @@ static int8_t css_tag_of(const char *s, size_t n)
     {
         return (int8_t)NK_TAG_CANVAS;
     }
+    if (css_eqi(s, n, "input"))
+    {
+        return (int8_t)NK_TAG_INPUT;
+    }
+    if (css_eqi(s, n, "textarea"))
+    {
+        return (int8_t)NK_TAG_TEXTAREA;
+    }
     return (int8_t)NK_TAG_UNKNOWN;
 }
 
@@ -549,6 +557,10 @@ static css_res_t css_compound(nk_sheet_t *sheet, const char *s, size_t n, size_t
             else if (css_eqi(s + i, e - i, "active"))
             {
                 cp->active = 1;
+            }
+            else if (css_eqi(s + i, e - i, "focus"))
+            {
+                cp->focus = 1;
             }
             else
             {
@@ -643,7 +655,7 @@ static css_res_t css_complex(nk_sheet_t *sheet, const char *s, size_t n, nk_sele
         {
             ids++;
         }
-        cls += p->class_count + p->hover + p->active;
+        cls += p->class_count + p->hover + p->active + p->focus;
         if (p->tag >= 0)
         {
             tags++;

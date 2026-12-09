@@ -115,8 +115,9 @@ void nk_paint(void);
 /* ---- JS bridge (QuickJS-ng). Page <script> elements (inline, or src= from the embedded
    resources) run inside nk_load_html, after the DOM is built and before the first style pass;
    pages without scripts never create a JS context. JS sees a small DOM subset (document.
-   querySelector/querySelectorAll/getElementById; element textContent, classList, get/setAttribute,
-   style, addEventListener for click/pointerdown/pointerup/pointermove), console.log, and the
+   querySelector/querySelectorAll/getElementById/createElement; element textContent, classList, get/setAttribute,
+   style, appendChild/insertBefore/removeChild/remove/children/innerHTML=, scrollTop/scrollLeft,
+   addEventListener for click/pointerdown/pointerup/pointermove; see docs/app-guide.md), console.log, and the
    nanokit bridge: nanokit.call(name, argsJson) -> value, nanokit.on(event, cb) -> unsubscribe.
    argsJson is JSON text (a string) or any JSON-able value; the result is the handler's JSON, parsed. ---- */
 

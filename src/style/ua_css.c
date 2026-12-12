@@ -44,4 +44,7 @@ const char *const nk_ua_css =
     "border:1px solid #767676;border-radius:3px;background-color:#efefef;color:#000} "
     "button:hover{background-color:#e5e5e5;border-color:#4f4f4f} "
     "button:active{background-color:#d0d0d0} "
+    "input,textarea{display:block;border:1px solid #767676;border-radius:2px;"
+    "background-color:#fff;color:#000} "
+    "input{padding:1px 2px} textarea{padding:2px} "
     "style{display:none}";

@@ -70,7 +70,7 @@ static nk_decl_t STYLE_INLINE[STYLE_INLINE_MAX];
 static bool style_inherits(nk_prop_t p)
 {
     return p == NK_PROP_COLOR || p == NK_PROP_FONT_SIZE || p == NK_PROP_FONT_WEIGHT || p == NK_PROP_FONT_FAMILY
-        || p == NK_PROP_LETTER_SPACING
+        || p == NK_PROP_LETTER_SPACING || p == NK_PROP_WHITE_SPACE
         || p == NK_PROP_LINE_HEIGHT || p == NK_PROP_TEXT_ALIGN || p == NK_PROP_APP_REGION;
 }
 

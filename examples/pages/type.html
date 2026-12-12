@@ -30,6 +30,11 @@ body{font-size:15px;color:#1c1c1a;background-color:#f7f6f2}
   <div style="letter-spacing:0.1em;font-size:12px;font-weight:600">TRACKED 0.1EM 12PX</div>
   <div style="letter-spacing:-0.01em;font-size:17px">Plain -0.01em at 17px: running text sample</div>
   <div style="font-size:17px">Plain without spacing at 17px: running text sample</div>
+  <div class="small">ellipsis and clamp</div>
+  <div style="width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">A long single-line note title that does not fit in the box</div>
+  <div style="width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Short title</div>
+  <div style="width:260px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2">Two-line preview: this note text is long enough that it wraps onto a third line, which must be cut with an ellipsis at the end of line two.</div>
+  <div style="display:flex;gap:8px;width:300px"><div style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Row title that is too long to fit beside the time</div><div style="white-space:nowrap">09:41</div></div>
 </div>
 </body>
 </html>

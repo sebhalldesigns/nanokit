@@ -60,6 +60,9 @@ typedef enum
     NK_PROP_OVERFLOW_X, NK_PROP_OVERFLOW_Y,  /* override `overflow` per axis when set */
     NK_PROP_FONT_FAMILY, /* keyword NK_KW_FAMILY_* (inherited) */
     NK_PROP_LETTER_SPACING, /* length (px after style resolve), or keyword normal (inherited) */
+    NK_PROP_WHITE_SPACE,    /* normal | nowrap (inherited) */
+    NK_PROP_TEXT_OVERFLOW,  /* clip | ellipsis */
+    NK_PROP_LINE_CLAMP,     /* number of lines, or keyword none (-webkit-line-clamp) */
     NK_PROP_COUNT
 } nk_prop_t;
 
@@ -87,7 +90,8 @@ typedef enum
     NK_KW_LEFT, NK_KW_RIGHT, NK_KW_TEXT_CENTER,
     NK_KW_DRAG, NK_KW_NO_DRAG,
     NK_KW_ICON_MIN, NK_KW_ICON_MAX, NK_KW_ICON_RESTORE, NK_KW_ICON_CLOSE,
-    NK_KW_FAMILY_AUTO, NK_KW_FAMILY_TEXT, NK_KW_FAMILY_DISPLAY  /* font-family: Inter (auto cut) | Inter Text | Inter Display */
+    NK_KW_FAMILY_AUTO, NK_KW_FAMILY_TEXT, NK_KW_FAMILY_DISPLAY,  /* font-family: Inter (auto cut) | Inter Text | Inter Display */
+    NK_KW_CLIP, NK_KW_ELLIPSIS, NK_KW_CLAMP_NONE
 } nk_kw_t;
 
 typedef struct

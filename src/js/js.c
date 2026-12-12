@@ -47,7 +47,7 @@ static const char prelude[] = JS_SRC(
 (function(){
 const N = __nk;
 const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click', 'input', 'change', 'focus', 'blur', 'keydown'];
-const STYLE_PROPS = ['display','overflowX','overflowY','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','fontFamily','letterSpacing','lineHeight','textAlign'];
+const STYLE_PROPS = ['display','overflowX','overflowY','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','fontFamily','letterSpacing','whiteSpace','textOverflow','lineClamp','lineHeight','textAlign'];
 let els = new Map();
 let weak = new Map();
 let subs = new Map();

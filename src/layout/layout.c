@@ -366,6 +366,70 @@ static void set_font(nk_node_t el)
     nvgTextLetterSpacing(g_vg, letter_spacing_px(el));
 }
 
+/* Rows of one text box, honouring white-space: nowrap (one row) and line-clamp (at most N rows).
+   *cut is set when the text continues past the last row returned (clamped); then the last row
+   must be drawn ellipsized from its start to the end of the text. */
+static int text_rows(nk_node_t el, const char *t, const char *e, float avail, NVGtextRow *rows, bool *cut)
+{
+    const nk_style_t *s = &g_style[el];
+    const nk_css_value_t *ws = &s->v[NK_PROP_WHITE_SPACE];
+    const nk_css_value_t *lc = &s->v[NK_PROP_LINE_CLAMP];
+    int clamp = (lc->unit == NK_UNIT_NUMBER && lc->num >= 1.0f) ? (int)lc->num : 0;
+    *cut = false;
+    if (ws->unit == NK_UNIT_KEYWORD && ws->kw == NK_KW_NOWRAP)
+    {
+        if (t == e)
+        {
+            return 0;
+        }
+        memset(&rows[0], 0, sizeof rows[0]);
+        rows[0].start = t;
+        rows[0].end = e;
+        rows[0].next = e;
+        rows[0].width = nvgTextBounds(g_vg, 0, 0, t, e, NULL);
+        return 1;
+    }
+    if (clamp > 0 && clamp < MAX_ROWS)
+    {
+        int n = nvgTextBreakLines(g_vg, t, e, avail, rows, clamp + 1);
+        if (n > clamp)
+        {
+            n = clamp;
+            *cut = true;
+        }
+        return n;
+    }
+    return nvgTextBreakLines(g_vg, t, e, avail, rows, MAX_ROWS);
+}
+
+/* Longest prefix of [s, e) that fits in `w` together with an ellipsis; returns its end and
+   writes the width of prefix + ellipsis. Trailing spaces before the ellipsis are dropped. */
+#define ELLIPSIS "\xE2\x80\xA6"
+static const char *fit_ellipsis(const char *s, const char *e, float w, float *out_w)
+{
+    static NVGglyphPosition pos[1024];
+    float ell = nvgTextBounds(g_vg, 0, 0, ELLIPSIS, NULL, NULL);
+    int n = nvgTextGlyphPositions(g_vg, 0, 0, s, e, pos, 1024);
+    const char *cut = s;
+    float cut_w = 0.0f;
+    for (int i = 0; i < n; i++)
+    {
+        if (pos[i].maxx + ell > w)
+        {
+            break;
+        }
+        cut = (i + 1 < n) ? pos[i + 1].str : e;
+        cut_w = pos[i].maxx;
+    }
+    while (cut > s && cut[-1] == ' ')
+    {
+        cut--;
+        cut_w = nvgTextBounds(g_vg, 0, 0, s, cut, NULL);
+    }
+    *out_w = cut_w + ell;
+    return cut;
+}
+
 static YGSize measure_text(YGNodeConstRef node, float width, YGMeasureMode wm, float height, YGMeasureMode hm)
 {
     const box_t *b = YGNodeGetContext(node);
@@ -375,13 +439,16 @@ static YGSize measure_text(YGNodeConstRef node, float width, YGMeasureMode wm, f
     set_font(b->owner);
     const char *t = &g_text[b->text_off];
     float avail = (wm == YGMeasureModeUndefined) ? 1e9f : width;
-    int n = nvgTextBreakLines(g_vg, t, t + b->text_len, avail, rows, MAX_ROWS);
+    bool cut;
+    int n = text_rows(b->owner, t, t + b->text_len, avail, rows, &cut);
     float maxw = 0;
     for (int i = 0; i < n; i++)
     {
         if (rows[i].width > maxw) { maxw = rows[i].width; }
     }
+    if (cut) { maxw = avail; }
     out.width = (wm == YGMeasureModeExactly) ? width : ceilf(maxw);
+    if (wm == YGMeasureModeAtMost && out.width > width) { out.width = width; }
     out.height = (float)n * line_height_px(b->owner);
     return out;
 }
@@ -770,7 +837,10 @@ static void paint_box(YGNodeRef y, float ox, float oy)
         float lh = line_height_px(b->owner);
         float asc, desc, lineh;
         nvgTextMetrics(g_vg, &asc, &desc, &lineh);
-        int n = nvgTextBreakLines(g_vg, t, t + b->text_len, w + 0.5f, rows, MAX_ROWS);
+        bool cut;
+        int n = text_rows(b->owner, t, t + b->text_len, w + 0.5f, rows, &cut);
+        const nk_css_value_t *to = &s->v[NK_PROP_TEXT_OVERFLOW];
+        bool ellipsis = to->unit == NK_UNIT_KEYWORD && to->kw == NK_KW_ELLIPSIS;
         const nk_css_value_t *ta = &s->v[NK_PROP_TEXT_ALIGN];
         nvgFillColor(g_vg, color_of(s->v[NK_PROP_COLOR].unit == NK_UNIT_COLOR ? s->v[NK_PROP_COLOR].rgba : 0x000000FF));
         nvgTextAlign(g_vg, NVG_ALIGN_LEFT | NVG_ALIGN_BASELINE);
@@ -780,7 +850,18 @@ static void paint_box(YGNodeRef y, float ox, float oy)
             if (ta->unit == NK_UNIT_KEYWORD && ta->kw == NK_KW_TEXT_CENTER) { tx = x + (w - rows[i].width) * 0.5f; }
             else if (ta->unit == NK_UNIT_KEYWORD && ta->kw == NK_KW_RIGHT) { tx = x + (w - rows[i].width); }
             float base = yy + (float)i * lh + (lh - lineh) * 0.5f + asc;
-            nvgText(g_vg, tx, base, rows[i].start, rows[i].end);
+            const char *end = rows[i].end;
+            bool ell = (cut && i == n - 1) || (ellipsis && rows[i].width > w + 0.5f && n == 1);
+            if (ell)
+            {
+                /* the clamped last row continues to the end of the text; fit it with the ellipsis */
+                float fw;
+                end = fit_ellipsis(rows[i].start, (cut && i == n - 1) ? t + b->text_len : rows[i].end, w, &fw);
+                nvgText(g_vg, tx, base, rows[i].start, end);
+                nvgText(g_vg, tx + nvgTextBounds(g_vg, 0, 0, rows[i].start, end, NULL), base, ELLIPSIS, NULL);
+                continue;
+            }
+            nvgText(g_vg, tx, base, rows[i].start, end);
         }
         return;
     }

@@ -160,6 +160,7 @@ static void set_font(const edit_view_t *v)
 {
     nvgFontFaceId(v->vg, v->font);
     nvgFontSize(v->vg, v->size);
+    nvgTextLetterSpacing(v->vg, v->spacing);
 }
 
 /* Line starts (display offsets) for the current value and width; cached. */

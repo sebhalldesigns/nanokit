@@ -59,6 +59,7 @@ typedef enum
     NK_PROP_NK_ICON,     /* -nk-icon: built-in crisp glyph drawn in `color` (not inherited) */
     NK_PROP_OVERFLOW_X, NK_PROP_OVERFLOW_Y,  /* override `overflow` per axis when set */
     NK_PROP_FONT_FAMILY, /* keyword NK_KW_FAMILY_* (inherited) */
+    NK_PROP_LETTER_SPACING, /* length (px after style resolve), or keyword normal (inherited) */
     NK_PROP_COUNT
 } nk_prop_t;
 

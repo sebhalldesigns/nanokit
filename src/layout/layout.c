@@ -353,10 +353,17 @@ static int font_id(nk_node_t el)
     return -1;
 }
 
+static float letter_spacing_px(nk_node_t el)
+{
+    const nk_css_value_t *v = &g_style[el].v[NK_PROP_LETTER_SPACING];
+    return v->unit == NK_UNIT_PX ? v->num : 0.0f;
+}
+
 static void set_font(nk_node_t el)
 {
     nvgFontFaceId(g_vg, font_id(el));
     nvgFontSize(g_vg, font_px(el));
+    nvgTextLetterSpacing(g_vg, letter_spacing_px(el));
 }
 
 static YGSize measure_text(YGNodeConstRef node, float width, YGMeasureMode wm, float height, YGMeasureMode hm)
@@ -674,6 +681,7 @@ static void field_view(const box_t *b, edit_view_t *v, float *cx, float *cy)
     v->h = fmaxf(0.0f, YGNodeLayoutGetHeight(y) - t - bt);
     v->font = font_id(b->owner);
     v->size = font_px(b->owner);
+    v->spacing = letter_spacing_px(b->owner);
     v->lh = line_height_px(b->owner);
     v->pl = YGNodeLayoutGetPadding(y, YGEdgeLeft);
     v->pt = YGNodeLayoutGetPadding(y, YGEdgeTop);

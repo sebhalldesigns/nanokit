@@ -70,6 +70,7 @@ static nk_decl_t STYLE_INLINE[STYLE_INLINE_MAX];
 static bool style_inherits(nk_prop_t p)
 {
     return p == NK_PROP_COLOR || p == NK_PROP_FONT_SIZE || p == NK_PROP_FONT_WEIGHT || p == NK_PROP_FONT_FAMILY
+        || p == NK_PROP_LETTER_SPACING
         || p == NK_PROP_LINE_HEIGHT || p == NK_PROP_TEXT_ALIGN || p == NK_PROP_APP_REGION;
 }
 
@@ -340,6 +341,32 @@ static void style_resolve_font_size(nk_style_t *st, float parent_px)
     fs->unit = NK_UNIT_PX;
 }
 
+/* letter-spacing is stored as px (em against the element's own, already resolved, font size)
+   so children inherit the computed length, as in CSS. `normal` is 0; unset stays unset. */
+static void style_resolve_letter_spacing(nk_style_t *st)
+{
+    nk_css_value_t *ls = &st->v[NK_PROP_LETTER_SPACING];
+    float fs = st->v[NK_PROP_FONT_SIZE].num;
+
+    switch (ls->unit)
+    {
+    case NK_UNIT_EM:
+        ls->num *= fs;
+        break;
+    case NK_UNIT_REM:
+        ls->num *= STYLE_ROOT_FONT_PX;
+        break;
+    case NK_UNIT_PX:
+        return;
+    case NK_UNIT_NONE:
+        return;
+    default:
+        ls->num = 0.0f;
+        break;
+    }
+    ls->unit = NK_UNIT_PX;
+}
+
 /***************************************************************
 ** MARK: PUBLIC FUNCTIONS
 ***************************************************************/
@@ -411,6 +438,7 @@ void nk_style_resolve(const nk_dom_t *dom, const nk_sheet_t *sheet, uint32_t ua_
         }
 
         style_resolve_font_size(st, parent_px);
+        style_resolve_letter_spacing(st);
     }
 }
 

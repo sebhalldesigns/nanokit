@@ -1218,7 +1218,8 @@ static void fons__getQuad(FONScontext* stash, FONSfont* font,
 
 	if (prevGlyphIndex != -1) {
 		float adv = fons__tt_getGlyphKernAdvance(&font->font, prevGlyphIndex, glyph->index) * scale;
-		*x += (int)(adv + spacing + 0.5f);
+		/* nanokit: fractional when letter-spacing is set, so small tracking is not rounded away */
+		*x += (spacing != 0.0f) ? adv + spacing : (float)(int)(adv + 0.5f);
 	}
 
 	// Each glyph has 2px border to allow good interpolation,

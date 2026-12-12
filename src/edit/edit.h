@@ -43,6 +43,7 @@ typedef struct
     float w, h;         /* content box (inside border and padding) */
     int font;           /* NanoVG font id */
     float size, lh;     /* font size and line height, px */
+    float spacing;      /* letter-spacing, px */
     float pl, pt, pr, pb; /* padding: text scrolls under it, clipped at the padding box as in browsers */
 } edit_view_t;
 

@@ -7,6 +7,7 @@
 | wgpu-native | github.com/gfx-rs/wgpu-native | v29.0.1.1 | prebuilt, fetched by CMake, SHA256-pinned (Windows x86_64 msvc DLL; iOS aarch64 device and simulator static libs) |
 | quickjs | github.com/quickjs-ng/quickjs | v0.18.0 (d7215b0ad386) | MIT; engine only: quickjs.c/h, libregexp, libunicode (+table), dtoa, cutils, list and the generated builtin-*.h. No quickjs-libc, qjs/qjsc, tests, test262, examples, docs |
 Local edits to vendored code must be listed here.
+- nanovg/fontstash.h `fons__getQuad`: the kerning+letter-spacing step is no longer rounded to whole pixels when letter-spacing is non-zero (identical output when it is 0).
 
 ## inter
 Inter 4.1 (rsms/inter, release v4.1, SIL OFL 1.1; LICENSE.txt alongside). Static `Inter-*.ttf` and `InterDisplay-*.ttf` (Light, Regular, Medium, SemiBold, Bold) from the release `extras/ttf/`, **modified**: subset to Latin and with `tnum` (digits/math signs) and `cv11` frozen into the cmap, ~38 KB each. Regenerate with `tools/fonts/build_fonts.py` (fonttools). Inter has no Reserved Font Name. Compiled into libnanokit (`nk_font_res`) and used by `nk_init(vg, NULL, NULL)`.

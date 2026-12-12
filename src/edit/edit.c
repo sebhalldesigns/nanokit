@@ -181,18 +181,29 @@ static void wrap(edit_field_t *f, const edit_view_t *v)
     }
     set_font(v);
     NVGtextRow rows[EDIT_BREAK_ROWS];
-    const char *s = f->buf, *p = s, *end = s + f->len;
+    const char *s = f->buf, *end = s + f->len;
     f->nlines = 0;
-    while (p < end)
+    /* Paragraph by paragraph: nvgTextBreakLines skips spaces at the start of every row, which is
+       right after a soft wrap but would eat indentation after a hard newline. */
+    for (const char *ps = s;; )
     {
-        int n = nvgTextBreakLines(v->vg, p, end, fmaxf(v->w, 1.0f), rows, EDIT_BREAK_ROWS);
-        if (n <= 0) break;
-        for (int i = 0; i < n; i++) { push_line(f, (uint32_t)(rows[i].start - s)); }
-        if (rows[n - 1].next <= p) break;
-        p = rows[n - 1].next;
+        const char *pe = memchr(ps, '\n', (size_t)(end - ps));
+        pe = pe ? pe : end;
+        push_line(f, (uint32_t)(ps - s));
+        for (const char *p = ps; p < pe; )
+        {
+            int n = nvgTextBreakLines(v->vg, p, pe, fmaxf(v->w, 1.0f), rows, EDIT_BREAK_ROWS);
+            if (n <= 0) break;
+            for (int i = 0; i < n; i++)
+            {
+                if (p > ps || i > 0) { push_line(f, (uint32_t)(rows[i].start - s)); }
+            }
+            if (rows[n - 1].next <= p) break;
+            p = rows[n - 1].next;
+        }
+        if (pe == end) break;
+        ps = pe + 1;
     }
-    if (f->nlines == 0) { push_line(f, 0); }
-    if (s[f->len - 1] == '\n' && f->lines[f->nlines - 1] != f->len) { push_line(f, f->len); }
 }
 
 static uint32_t line_of(const edit_field_t *f, uint32_t d)

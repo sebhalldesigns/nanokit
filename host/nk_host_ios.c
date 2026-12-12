@@ -14,7 +14,8 @@
 **                 render on demand, no rendering while in the background.
 **                 Launch args (simctl launch ... <args>): --tap X,Y (window points,
 **                 repeatable) injects a synthetic touch after the first frame;
-**                 --page NAME loads another embedded page; --type-native TEXT types into the native text editor once one shows.
+**                 --page NAME loads another embedded page; --type-native TEXT types into the native text editor once one shows;
+**                 --type-bench N types N characters (one per 100 ms) and logs the cost of each key and frame.
 **                 Text fields are edited by native UIKit views (nk_text_ios.m).
 **
 ***************************************************************/
@@ -35,6 +36,7 @@
 #include "nk_text_ios.h"
 #include "nk_post.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /***************************************************************
@@ -109,10 +111,14 @@ static void update_safe_area(host_t *h)
     if (nk_js_emit("safearea", json)) { h->dirty = true; }
 }
 
+static bool g_trace_frames;    /* --trace-frames: log each frame's cost (typing latency work) */
+
 static void frame(host_t *h)
 {
     static const float clear[4] = { 0, 0, 0, 1 };
+    Uint64 t0 = SDL_GetTicksNS();
     WGPUTextureView v = nk_gpu_begin_frame(&h->gpu);
+    Uint64 t1 = SDL_GetTicksNS();
     if (!v) return;
     update_safe_area(h);
     float dpr = SDL_GetWindowPixelDensity(h->win);
@@ -130,9 +136,17 @@ static void frame(host_t *h)
     nk_text_ios_sync();     /* native editor follows the focused field (and scrolling) */
     nk_paint();
 
+    Uint64 t2 = SDL_GetTicksNS();
     nvgEndFrame(h->vg);
+    Uint64 t3 = SDL_GetTicksNS();
     nk_gpu_end_frame(&h->gpu);
     h->frames++;
+    if (g_trace_frames)
+    {
+        Uint64 t4 = SDL_GetTicksNS();
+        SDL_Log("frame %.3f: acquire %.2f ms, layout+paint %.2f, nvg end %.2f, present %.2f", t0 / 1e9,
+                (t1 - t0) / 1e6, (t2 - t1) / 1e6, (t3 - t2) / 1e6, (t4 - t3) / 1e6);
+    }
     if (h->frames == 1)
     {
         SDL_Log("nanokit: first frame %dx%d px, dpr %.1f, safe area %d,%d %dx%d pt",
@@ -203,6 +217,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         else if (!strcmp(argv[i], "--type-native"))
         {
             nk_text_ios_debug_type(argv[++i]);
+        }
+        else if (!strcmp(argv[i], "--type-bench"))
+        {
+            nk_text_ios_debug_bench(atoi(argv[++i]));
+            g_trace_frames = true;
         }
     }
     nk_gpu_start(&h->gpu); /* adapter + device on a worker thread while SDL/UIKit set up the window */

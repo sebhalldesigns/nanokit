@@ -127,7 +127,8 @@ typedef struct
 } nk_focus_info_t;
 /* The focused field, if any (kind NONE and false otherwise). */
 bool nk_focus_info(nk_focus_info_t *out);
-/* A native editor (iOS overlay) changed the focused field's text: store it and fire `input`. */
+/* A native editor (iOS overlay) changed the focused field's text: store it and fire `input`. Returns true
+   if the page needs a redraw (JS changed it, or the placeholder shows/hides); the native editor draws the text. */
 bool nk_focus_set_value(const char *utf8);
 bool nk_blur(void);                                  /* blur the focused field (fires change/blur) */
 /* On: the host shows a native editor over the focused field, so nanokit draws neither its text nor a caret. */

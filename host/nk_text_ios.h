@@ -48,6 +48,10 @@ void nk_text_ios_sync(void);
 /* Testing (launch arg --type-native): once an editor is showing, set its text as if typed. */
 void nk_text_ios_debug_type(const char *utf8);
 
+/* Testing (launch arg --type-bench N): once an editor is showing, insert N characters through UIKit
+   (one per 100 ms, the same path as the keyboard) and log how long each takes. */
+void nk_text_ios_debug_bench(int n);
+
 #ifdef __cplusplus
 }
 #endif

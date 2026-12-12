@@ -61,10 +61,14 @@ static uint32_t g_version;          /* value version the native editor shows */
 static NSString *g_font_name;       /* registered Inter PostScript name, or nil */
 static char *g_debug_text;          /* --type-native */
 static float g_keyboard_h = -1.0f;
+static int g_bench;                 /* --type-bench: characters left to type */
+static NSTimer *g_bench_timer;
 
 /***************************************************************
 ** MARK: STATIC FUNCTION DEFS
 ***************************************************************/
+
+static void bench_key(void);
 
 static void redraw(void)
 {
@@ -144,13 +148,23 @@ static void remove_editor(void)
 /* The native text changed (typing, paste, autocorrect, dictation): nanokit's value follows. */
 static void native_changed(NSString *text)
 {
-    if (nk_focus_set_value(text.UTF8String ? text.UTF8String : ""))
+    CFTimeInterval t0 = CACurrentMediaTime();
+    const char *u = text.UTF8String;
+    CFTimeInterval t1 = CACurrentMediaTime();
+    bool dirty = nk_focus_set_value(u ? u : "");
+    if (g_bench > 0)
     {
-        nk_focus_info_t fi;
-        if (nk_focus_info(&fi))
-        {
-            g_version = fi.version;
-        }
+        NSLog(@"  native_changed: UTF8String %.3f ms, nk_focus_set_value %.3f ms, redraw %d", (t1 - t0) * 1e3,
+              (CACurrentMediaTime() - t1) * 1e3, dirty);
+    }
+    /* Always take the new version, so the next sync doesn't mistake this edit for a JS write. */
+    nk_focus_info_t fi;
+    if (nk_focus_info(&fi))
+    {
+        g_version = fi.version;
+    }
+    if (dirty)
+    {
         redraw();
     }
 }
@@ -322,6 +336,10 @@ void nk_text_ios_sync(void)
     {
         [v becomeFirstResponder];
     }
+    if (g_bench > 0 && !g_bench_timer)
+    {
+        g_bench_timer = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) { (void)t; bench_key(); }];
+    }
     if (g_debug_text)
     {
         NSString *t = [NSString stringWithUTF8String:g_debug_text];
@@ -330,6 +348,28 @@ void nk_text_ios_sync(void)
         if (g_field) { g_field.text = [g_field.text stringByAppendingString:t]; native_changed(g_field.text); }
         else { [g_view insertText:t]; native_changed(g_view.text); }
     }
+}
+
+static void bench_key(void)
+{
+    if (g_bench <= 0 || (!g_field && !g_view))
+    {
+        [g_bench_timer invalidate];
+        g_bench_timer = nil;
+        return;
+    }
+    NSString *c = (g_bench % 6 == 0) ? @" " : @"a";
+    CFTimeInterval t0 = CACurrentMediaTime();
+    if (g_field) { [g_field insertText:c]; }
+    else { [g_view insertText:c]; }
+    CFTimeInterval t1 = CACurrentMediaTime();
+    NSLog(@"key: insertText + delegate %.3f ms", (t1 - t0) * 1e3);
+    g_bench--;
+}
+
+void nk_text_ios_debug_bench(int n)
+{
+    g_bench = n;
 }
 
 void nk_text_ios_debug_type(const char *utf8)

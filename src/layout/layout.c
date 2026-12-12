@@ -1712,10 +1712,15 @@ bool nk_focus_set_value(const char *utf8)
         return false;
     }
     float sy = f->sy;
+    bool was_empty = f->len == 0;
     edit_set_value(f, utf8, len);
     f->sy = sy;
-    field_changed(g_focus);
-    return true;
+    g_blink_ms = scroll_now_ms();
+    nk_js_fire(EV_INPUT, g_focus, NULL, 0, NULL);
+    bool restyled = nk_layout_refresh();
+    /* A native editor draws the text itself: redraw only if the page changed or the placeholder
+       (drawn by nanokit) appeared or went, not a full frame per keystroke. */
+    return !g_native_edit || restyled || was_empty != (len == 0);
 }
 
 bool nk_blur(void)

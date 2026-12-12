@@ -359,6 +359,8 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
     NVGcontext *vg = nvg_wgpu_create(gpu.device, gpu.queue, gpu.format);
     nk_app_gpu_t ag = { gpu.device, gpu.queue, vg };
     if (!nk_init(vg, NULL, NULL)) { fprintf(stderr, "font load failed\n"); return 1; }
+    /* nk_app_post works headless too: posts queue as SDL events and run during --wait. */
+    if (SDL_InitSubSystem(SDL_INIT_EVENTS)) { nk_post_init(); }
     if (app->init) { app->init(app->user_data); }
     if (app->gpu_init) { app->gpu_init(&ag, app->user_data); }
     nk_set_resources(app_res, app_res_count);
@@ -367,6 +369,17 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
     for (int i = 0; i < nclick; i++)
     {
         if (ck[i] == 'w') { nk_wheel(cx[i], cy[i], 0.0f, cd[i]); }
+        else if (ck[i] == 'W')
+        {
+            /* --wait MS: run posted callbacks (background work finishing) for MS milliseconds. */
+            double until = now_ms() + cd[i];
+            while (now_ms() < until)
+            {
+                SDL_Event e;
+                while (SDL_PollEvent(&e)) { nk_post_dispatch(&e); }
+                SDL_Delay(5);
+            }
+        }
         else if (ck[i] == 't')
         {
             /* One code point per keystroke, each followed by a full offscreen frame, like a real typist. */
@@ -445,6 +458,11 @@ int main(int argc, char **argv)
         {
             ck[nclick] = argv[i][2] == 't' ? 't' : 'k';
             cs[nclick++] = argv[++i];
+        }
+        else if (!strcmp(argv[i], "--wait") && nclick < HOST_MAX_CLICKS)
+        {
+            ck[nclick] = 'W';
+            cd[nclick++] = (float)atof(argv[++i]);
         }
         else if ((!strcmp(argv[i], "--wheel") || !strcmp(argv[i], "--drag")) && nclick < HOST_MAX_CLICKS)
         {

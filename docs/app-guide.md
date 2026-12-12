@@ -87,4 +87,4 @@ const nk_app_def_t *nk_app_def(void)
 add_subdirectory(libs/nanokit)
 nanokit_add_app(myapp UI ui ENTRY index.html SOURCES src/app.c)
 ```
-`cmake --preset win-clangcl` builds `myapp.exe` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY] [--type TEXT] [--key NAME]`); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.
+`cmake --preset win-clangcl` builds `myapp.exe` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY] [--type TEXT] [--key NAME] [--wait MS]`; `--wait` runs `nk_app_post` callbacks from background threads for MS milliseconds, e.g. to shoot the page after a worker reported back); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.

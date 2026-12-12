@@ -72,7 +72,10 @@ static bool g_laid_out;     /* the tree has a layout for g_vw x g_vh */
 static const nk_resource_t *g_res;
 static size_t g_res_count;
 static NVGcontext *g_vg;
-static int g_font_regular = -1, g_font_bold = -1;
+/* Bundled fonts: [family][weight 300 400 500 600 700]; -1 = not loaded (nearest weight is used). */
+enum { FAM_TEXT, FAM_DISPLAY, FAM_COUNT };
+enum { WGT_COUNT = 5 };
+static int g_font[FAM_COUNT][WGT_COUNT];
 
 static struct { nk_node_t node; int image; } g_canvas[8];
 static int g_ncanvas;
@@ -302,11 +305,57 @@ static float line_height_px(nk_node_t el)
     return fs * 1.25f;
 }
 
-static void set_font(nk_node_t el)
+/* Inter Display (optical size for big type) takes over from this size up, unless the
+   family is forced with `font-family: "Inter Text"` / `"Inter Display"`. */
+#define DISPLAY_MIN_PX 28.0f
+
+/* font-weight snapped to the bundled 300/400/500/600/700; unset and `normal` are 400. */
+static int weight_index(nk_node_t el)
 {
     const nk_css_value_t *w = &g_style[el].v[NK_PROP_FONT_WEIGHT];
-    bool bold = (w->unit == NK_UNIT_KEYWORD && w->kw == NK_KW_BOLD) || (w->unit == NK_UNIT_NUMBER && w->num >= 600.0f);
-    nvgFontFaceId(g_vg, (bold && g_font_bold >= 0) ? g_font_bold : g_font_regular);
+    float n = 400.0f;
+    if (w->unit == NK_UNIT_KEYWORD)
+    {
+        n = (w->kw == NK_KW_BOLD) ? 700.0f : 400.0f;
+    }
+    else if (w->unit == NK_UNIT_NUMBER)
+    {
+        n = w->num;
+    }
+    return n < 350.0f ? 0 : n < 450.0f ? 1 : n < 550.0f ? 2 : n < 650.0f ? 3 : 4;
+}
+
+/* NanoVG font id for the element's family, weight and size. Missing weights/families fall
+   back to the nearest loaded weight, then to the text family. */
+static int font_id(nk_node_t el)
+{
+    int kw = g_style[el].v[NK_PROP_FONT_FAMILY].kw;
+    int fam = FAM_TEXT;
+    if (kw == NK_KW_FAMILY_DISPLAY || (kw != NK_KW_FAMILY_TEXT && font_px(el) >= DISPLAY_MIN_PX))
+    {
+        fam = FAM_DISPLAY;
+    }
+    int w = weight_index(el);
+    for (; fam >= FAM_TEXT; fam--)
+    {
+        for (int d = 0; d < WGT_COUNT; d++)
+        {
+            if (w - d >= 0 && g_font[fam][w - d] >= 0)
+            {
+                return g_font[fam][w - d];
+            }
+            if (w + d < WGT_COUNT && g_font[fam][w + d] >= 0)
+            {
+                return g_font[fam][w + d];
+            }
+        }
+    }
+    return -1;
+}
+
+static void set_font(nk_node_t el)
+{
+    nvgFontFaceId(g_vg, font_id(el));
     nvgFontSize(g_vg, font_px(el));
 }
 
@@ -612,13 +661,6 @@ static NVGcolor color_of(uint32_t rgba)
     return nvgRGBA((rgba >> 24) & 255, (rgba >> 16) & 255, (rgba >> 8) & 255, rgba & 255);
 }
 
-static int font_id(nk_node_t el)
-{
-    const nk_css_value_t *w = &g_style[el].v[NK_PROP_FONT_WEIGHT];
-    bool bold = (w->unit == NK_UNIT_KEYWORD && w->kw == NK_KW_BOLD) || (w->unit == NK_UNIT_NUMBER && w->num >= 600.0f);
-    return (bold && g_font_bold >= 0) ? g_font_bold : g_font_regular;
-}
-
 /* Content-box offset (from the border box) and edit view of a laid-out field box. */
 static void field_view(const box_t *b, edit_view_t *v, float *cx, float *cy)
 {
@@ -891,16 +933,27 @@ bool nk_init(NVGcontext *vg, const char *font_regular, const char *font_bold)
     if (!font_regular)
     {
         /* Built-in Inter (compiled into the library); the data outlives the context. */
-        size_t rn = 0, bn = 0;
-        const unsigned char *r = builtin_font("Inter-Regular.ttf", &rn);
-        const unsigned char *bd = builtin_font("Inter-Bold.ttf", &bn);
-        g_font_regular = r ? nvgCreateFontMem(vg, "nk-regular", (unsigned char *)r, (int)rn, 0) : -1;
-        g_font_bold = bd ? nvgCreateFontMem(vg, "nk-bold", (unsigned char *)bd, (int)bn, 0) : -1;
+        static const char *const FILES[FAM_COUNT][WGT_COUNT] =
+        {
+            { "Inter-Light.ttf", "Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf" },
+            { "InterDisplay-Light.ttf", "InterDisplay-Regular.ttf", "InterDisplay-Medium.ttf", "InterDisplay-SemiBold.ttf", "InterDisplay-Bold.ttf" },
+        };
+        for (int f = 0; f < FAM_COUNT; f++)
+        {
+            for (int w = 0; w < WGT_COUNT; w++)
+            {
+                size_t n = 0;
+                const unsigned char *d = builtin_font(FILES[f][w], &n);
+                g_font[f][w] = d ? nvgCreateFontMem(vg, FILES[f][w], (unsigned char *)d, (int)n, 0) : -1;
+            }
+        }
     }
     else
     {
-        g_font_regular = nvgCreateFont(vg, "nk-regular", font_regular);
-        g_font_bold = font_bold ? nvgCreateFont(vg, "nk-bold", font_bold) : -1;
+        /* Caller's fonts: regular (400) and optionally bold (700); other weights use the nearest. */
+        memset(g_font, -1, sizeof g_font);
+        g_font[FAM_TEXT][1] = nvgCreateFont(vg, "nk-regular", font_regular);
+        g_font[FAM_TEXT][4] = font_bold ? nvgCreateFont(vg, "nk-bold", font_bold) : -1;
     }
     if (!g_config)
     {
@@ -912,7 +965,7 @@ bool nk_init(NVGcontext *vg, const char *font_regular, const char *font_bold)
     nk_css_parse(&g_sheet, nk_ua_css, strlen(nk_ua_css));
     g_ua_rules = g_sheet.rule_count;
     snapshot_sheet();
-    return g_font_regular >= 0;
+    return g_font[FAM_TEXT][1] >= 0;
 }
 
 bool nk_add_css(const char *css, size_t len)

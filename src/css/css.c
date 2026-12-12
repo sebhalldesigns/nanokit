@@ -1275,6 +1275,69 @@ static css_res_t css_background(const css_tok_t *t, size_t nt, nk_decl_t *tmp, u
 
 /* Turns one (name, value tokens) pair into longhand decls in tmp[].
    Nothing is emitted unless the whole declaration is valid. */
+/* font-family: a comma list; the first name nanokit bundles wins, anything else (sans-serif,
+   system-ui, ...) falls back to the default family. Names may be quoted. */
+static css_res_t css_font_family(const char *v, size_t vn, nk_decl_t *tmp, uint32_t *nout)
+{
+    nk_kw_t kw = NK_KW_FAMILY_AUTO;
+    size_t i = 0;
+    while (i < vn)
+    {
+        char name[32];
+        size_t n = 0;
+        bool found = false;
+        while (i < vn && v[i] != ',')
+        {
+            char ch = css_lower(v[i++]);
+            if (ch == '"' || ch == '\'')
+            {
+                continue;
+            }
+            if (css_is_space(ch))
+            {
+                if (n == 0 || name[n - 1] == ' ')
+                {
+                    continue;
+                }
+                ch = ' ';
+            }
+            if (n < sizeof name - 1)
+            {
+                name[n++] = ch;
+            }
+        }
+        i++;    /* the comma */
+        while (n > 0 && name[n - 1] == ' ')
+        {
+            n--;
+        }
+        name[n] = '\0';
+        if (strcmp(name, "inter display") == 0)
+        {
+            kw = NK_KW_FAMILY_DISPLAY;
+            found = true;
+        }
+        else if (strcmp(name, "inter text") == 0)
+        {
+            kw = NK_KW_FAMILY_TEXT;
+            found = true;
+        }
+        else if (strcmp(name, "inter") == 0)
+        {
+            found = true;
+        }
+        if (found)
+        {
+            break;
+        }
+    }
+    tmp[0].prop = (uint8_t)NK_PROP_FONT_FAMILY;
+    tmp[0].value = css_mk(NK_UNIT_KEYWORD, 0.0f);
+    tmp[0].value.kw = (uint8_t)kw;
+    *nout = 1;
+    return CSS_OK;
+}
+
 static css_res_t css_expand(const char *name, const css_tok_t *t, size_t nt, nk_decl_t *tmp, uint32_t *nout)
 {
     nk_css_value_t v;
@@ -1395,6 +1458,14 @@ static css_res_t css_decl(css_emit_t *e, const char *t, size_t n)
     }
     nk_decl_t tmp[CSS_MAX_EXPAND];
     uint32_t nout = 0;
+    if (strcmp(name, "font-family") == 0)
+    {
+        if (css_font_family(v, vn, tmp, &nout) != CSS_OK)
+        {
+            return CSS_SKIP;
+        }
+        return css_push(e, tmp, nout);
+    }
     if (css_expand(name, toks, nt, tmp, &nout) != CSS_OK)
     {
         return CSS_SKIP;

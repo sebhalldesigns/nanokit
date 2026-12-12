@@ -25,7 +25,7 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 - Sizes in `px`, `rem`, `%`. Colours as `#rrggbb`/`rgb()`/`rgba()`. No gradients, shadows, transitions, animations, media queries, `calc()`, `position`, grid, `float`, pseudo-elements, `var()` (var() coming).
 - Scrolling: `overflow:auto|scroll` (or `overflow-y`/`overflow-x`) on a box with a bounded size (fixed `height`, or `flex:1` inside a sized column) makes it a scroll container: its children keep their natural size, are clipped, and scroll by mouse wheel (touch drag on touch hosts). A thin overlay scrollbar shows while scrolling. JS: `el.scrollTop/scrollLeft` (get/set).
 - State styling only via `:hover`, `:active` and `:focus` (text fields) (and classes you toggle from JS, e.g. `.selected`).
-- Text: one bundled font. `font-size`, `font-weight` (normal|bold), `line-height`, `text-align` only.
+- Text: bundled Inter (weights 300-700, Inter Display from 28px, tabular digits). `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`; see html-css-subset.md.
 
 ## JS rules (nanokit embeds QuickJS-ng)
 - `<script>` (inline or `src="x.js"`, path relative to the UI folder) runs when the page loads, after the DOM is built; place it at the end of `<body>`. Scripts are classic (not modules), synchronous.

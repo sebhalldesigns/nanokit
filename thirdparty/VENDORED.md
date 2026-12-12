@@ -9,4 +9,4 @@
 Local edits to vendored code must be listed here.
 
 ## inter
-Inter 4.1 (rsms/inter, SIL OFL 1.1; LICENSE.txt alongside). Only the static `Inter-Regular.ttf` and `Inter-Bold.ttf` (~410 KB each) from the release `extras/ttf/`. Compiled into libnanokit (`nk_font_res`) and used by `nk_init(vg, NULL, NULL)`.
+Inter 4.1 (rsms/inter, release v4.1, SIL OFL 1.1; LICENSE.txt alongside). Static `Inter-*.ttf` and `InterDisplay-*.ttf` (Light, Regular, Medium, SemiBold, Bold) from the release `extras/ttf/`, **modified**: subset to Latin and with `tnum` (digits/math signs) and `cv11` frozen into the cmap, ~38 KB each. Regenerate with `tools/fonts/build_fonts.py` (fonttools). Inter has no Reserved Font Name. Compiled into libnanokit (`nk_font_res`) and used by `nk_init(vg, NULL, NULL)`.

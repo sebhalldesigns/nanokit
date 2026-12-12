@@ -1,2 +1,3 @@
 build/
 thirdparty/_dl/
+__pycache__/

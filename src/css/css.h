@@ -58,6 +58,7 @@ typedef enum
     NK_PROP_APP_REGION,  /* drag | no-drag: window dragging area (inherited) */
     NK_PROP_NK_ICON,     /* -nk-icon: built-in crisp glyph drawn in `color` (not inherited) */
     NK_PROP_OVERFLOW_X, NK_PROP_OVERFLOW_Y,  /* override `overflow` per axis when set */
+    NK_PROP_FONT_FAMILY, /* keyword NK_KW_FAMILY_* (inherited) */
     NK_PROP_COUNT
 } nk_prop_t;
 
@@ -84,7 +85,8 @@ typedef enum
     NK_KW_NORMAL, NK_KW_BOLD,
     NK_KW_LEFT, NK_KW_RIGHT, NK_KW_TEXT_CENTER,
     NK_KW_DRAG, NK_KW_NO_DRAG,
-    NK_KW_ICON_MIN, NK_KW_ICON_MAX, NK_KW_ICON_RESTORE, NK_KW_ICON_CLOSE
+    NK_KW_ICON_MIN, NK_KW_ICON_MAX, NK_KW_ICON_RESTORE, NK_KW_ICON_CLOSE,
+    NK_KW_FAMILY_AUTO, NK_KW_FAMILY_TEXT, NK_KW_FAMILY_DISPLAY  /* font-family: Inter (auto cut) | Inter Text | Inter Display */
 } nk_kw_t;
 
 typedef struct

@@ -51,7 +51,7 @@ extern const char *const nk_ua_css;
    order; inline style="" attribute beats all author rules.
    hover/active: node under the pointer / pressed (NK_NODE_NONE if none);
    `:hover` matches that node and its ancestors.
-   Inherited props: COLOR, FONT_SIZE, FONT_WEIGHT, LINE_HEIGHT, TEXT_ALIGN.
+   Inherited props: COLOR, FONT_SIZE, FONT_WEIGHT, FONT_FAMILY, LINE_HEIGHT, TEXT_ALIGN.
    Root: font-size 16px, color 0x000000FF, line-height/font-weight unset.
    FONT_SIZE em/% resolve against the parent's font size, rem against 16px.
    TEXT nodes get the inherited properties of their parent, all others unset. */

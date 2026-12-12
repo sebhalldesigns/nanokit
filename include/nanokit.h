@@ -157,6 +157,21 @@ bool nk_canvas_rect(const char *id, nk_rect_t *out);
 void nk_canvas_set_image(const char *id, int image);
 const char *nk_canvas_at(float x, float y);     /* id of the canvas under a point (valid until the next load), or NULL */
 
+/* Where an element is on screen, for hosts that place a native view over it (a map, a video): call it
+   each frame after nk_layout and move the view to match, so it follows scrolling.
+   box: the border box in page units, after ancestors' scroll offsets.
+   clip: the visible part of box: clipped by every ancestor with overflow other than visible and by the
+   viewport, exactly as nk_paint clips (w or h is 0 when scrolled fully out of view).
+   radius: the element's border-radius in page units.
+   False (all zero) if no rendered element has this id: none, or display:none on it or an ancestor. */
+typedef struct
+{
+    nk_rect_t box;
+    nk_rect_t clip;
+    float radius;
+} nk_element_rect_t;
+bool nk_element_rect(const char *id, nk_element_rect_t *out);
+
 /* Issue NanoVG drawing calls for the laid-out page. Call between nvgBeginFrame/EndFrame. */
 void nk_paint(void);
 

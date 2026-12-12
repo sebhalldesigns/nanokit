@@ -72,6 +72,9 @@ On iOS the page covers the whole screen (like `viewport-fit=cover` on the web), 
 - Native: `build\win-clangcl\bin\nk_demo.exe --page viewport.html` (renders continuously while the page has a canvas; drag on the cube to orbit)
 - Web: `python -m http.server 8099 -d examples/pages`, open `http://127.0.0.1:8099/viewport.html`
 
+## Native views over an element (maps, video)
+A platform view the page can't draw (e.g. an iOS `MKMapView`) can sit over a placeholder element, the way the iOS text editor sits over the focused field. Give the placeholder an id and a size (a `<div>` or a `<canvas>` that desktop draws a fallback into), then in the app's `frame` hook (it runs after layout on every rendered frame, including each scroll step) call `nk_element_rect("map", &r)`: `r.box` is its border box in page units after scrolling, `r.clip` the part not clipped by `overflow` ancestors or the window (empty when scrolled out), `r.radius` its border-radius. Put the native view in a clipping container at `r.clip`, offset by `r.box - r.clip`, with the radius on the view itself. It returns false when the element is gone or `display:none` (another tab or view): remove the native view then. On iOS page units are window points. Native views are always above the page, so nothing the page draws can cover them; set `userInteractionEnabled = NO` to let touches (and scrolling) reach the page.
+
 ## Hosting an app (desktop + web in a few lines)
 An app is some C sources that define `nk_app_def()` (see `include/nk_app.h`) plus a UI folder:
 ```c

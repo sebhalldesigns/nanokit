@@ -1466,6 +1466,59 @@ bool nk_canvas_rect(const char *id, nk_rect_t *out)
     return true;
 }
 
+static nk_rect_t rect_intersect(nk_rect_t a, nk_rect_t b)
+{
+    float x0 = fmaxf(a.x, b.x), y0 = fmaxf(a.y, b.y);
+    float x1 = fminf(a.x + a.w, b.x + b.w), y1 = fminf(a.y + a.h, b.y + b.h);
+    return (nk_rect_t){ x0, y0, fmaxf(x1 - x0, 0.0f), fmaxf(y1 - y0, 0.0f) };
+}
+
+bool nk_element_rect(const char *id, nk_element_rect_t *out)
+{
+    memset(out, 0, sizeof *out);
+    if (!id || !id[0] || !g_laid_out)
+    {
+        return false;
+    }
+    /* The first element with this id that is rendered: a removed element kept alive by JS can
+       share the id, but has no box. */
+    box_t *b = NULL;
+    for (nk_node_t n = 0; n < g_dom.node_count && !b; n++)
+    {
+        if (g_dom.nodes[n].tag != NK_TAG_FREE && g_dom.nodes[n].tag != NK_TAG_TEXT &&
+            !strcmp(nk_dom_attr(&g_dom, n, "id"), id))
+        {
+            b = box_of_node(n);
+        }
+    }
+    if (!b)
+    {
+        return false;
+    }
+    float x, y;
+    box_page_pos(b, &x, &y);
+    float w = YGNodeLayoutGetWidth(b->y), h = YGNodeLayoutGetHeight(b->y);
+    out->box = (nk_rect_t){ x, y, w, h };
+    /* Clipped like nk_paint clips: by every ancestor whose overflow isn't visible (its border
+       box), and by the viewport. */
+    nk_rect_t clip = rect_intersect(out->box, (nk_rect_t){ 0.0f, 0.0f, g_vw, g_vh });
+    for (YGNodeRef q = YGNodeGetParent(b->y); q; q = YGNodeGetParent(q))
+    {
+        if (YGNodeStyleGetOverflow(q) == YGOverflowVisible)
+        {
+            continue;
+        }
+        float qx, qy;
+        box_page_pos(YGNodeGetContext(q), &qx, &qy);
+        clip = rect_intersect(clip, (nk_rect_t){ qx, qy, YGNodeLayoutGetWidth(q), YGNodeLayoutGetHeight(q) });
+    }
+    out->clip = clip;
+    const nk_css_value_t *rad = &g_style[b->owner].v[NK_PROP_BORDER_RADIUS];
+    float r = (rad->unit == NK_UNIT_PX || rad->unit == NK_UNIT_REM || rad->unit == NK_UNIT_EM) ? to_px(rad, font_px(b->owner)) : 0.0f;
+    out->radius = fminf(r, fminf(w, h) * 0.5f);
+    return true;
+}
+
 const char *nk_canvas_at(float x, float y)
 {
     for (nk_node_t n = 0; n < g_dom.node_count; n++)

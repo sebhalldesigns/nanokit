@@ -1485,8 +1485,12 @@ bool nk_element_rect(const char *id, nk_element_rect_t *out)
     box_t *b = NULL;
     for (nk_node_t n = 0; n < g_dom.node_count && !b; n++)
     {
-        if (g_dom.nodes[n].tag != NK_TAG_FREE && g_dom.nodes[n].tag != NK_TAG_TEXT &&
-            !strcmp(nk_dom_attr(&g_dom, n, "id"), id))
+        if (g_dom.nodes[n].tag == NK_TAG_FREE || g_dom.nodes[n].tag == NK_TAG_TEXT)
+        {
+            continue;
+        }
+        const char *nid = nk_dom_attr(&g_dom, n, "id");
+        if (nid && !strcmp(nid, id))
         {
             b = box_of_node(n);
         }

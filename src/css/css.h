@@ -138,6 +138,8 @@ typedef struct
     uint32_t decl_first;
     uint32_t decl_count;
     uint32_t order;                 /* source order, for cascade ties */
+    float media_min_w;              /* @media (min-width): rule applies from this viewport width; 0 = none */
+    float media_max_w;              /* @media (max-width): up to this width; 0 = none */
 } nk_rule_t;
 
 typedef struct

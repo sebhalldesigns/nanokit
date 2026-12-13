@@ -22,7 +22,8 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
   ```
 - Layout is flexbox only. Every container that has several children should say `display:flex` and a `flex-direction`. `display:block` stacks children vertically at full width (like a column flex container).
 - Use `flex:1` to fill space, `gap` for spacing, fixed `width/height` in px for bars and sidebars. The page root fills the window (`html,body{height:100%}` and a root `div` with `height:100%`).
-- Sizes in `px`, `rem`, `%`. Colours as `#rrggbb`/`rgb()`/`rgba()`. No gradients, shadows, transitions, animations, media queries, `calc()`, `position`, grid, `float`, pseudo-elements, `var()` (var() coming).
+- Width breakpoints: `@media (min-width: 600px) {...}` / `(max-width: ...)` (see html-css-subset.md); re-evaluated on resize.
+- Sizes in `px`, `rem`, `%`. Colours as `#rrggbb`/`rgb()`/`rgba()`. No gradients, shadows, transitions, animations, `calc()`, `position`, grid, `float`, pseudo-elements, `var()` (var() coming).
 - Scrolling: `overflow:auto|scroll` (or `overflow-y`/`overflow-x`) on a box with a bounded size (fixed `height`, or `flex:1` inside a sized column) makes it a scroll container: its children keep their natural size, are clipped, and scroll by mouse wheel (touch drag on touch hosts). A thin overlay scrollbar shows while scrolling. JS: `el.scrollTop/scrollLeft` (get/set).
 - State styling only via `:hover`, `:active` and `:focus` (text fields) (and classes you toggle from JS, e.g. `.selected`).
 - Text: bundled Inter (weights 300-700, Inter Display from 28px, tabular digits). `font-size`, `font-weight`, `font-family`, `line-height`, `text-align`; see html-css-subset.md.

@@ -17,6 +17,7 @@
 
 #include <css/css.h>
 
+#include <math.h>
 #include <string.h>
 
 /***************************************************************
@@ -78,6 +79,12 @@ typedef struct
     nk_prop_t prop;
     nk_kw_t kw;
 } css_kw_entry_t;
+
+/* Width condition of the @media block being parsed (0 = unbounded). */
+typedef struct
+{
+    float min_w, max_w;
+} css_media_t;
 
 typedef struct
 {
@@ -1527,9 +1534,154 @@ static css_res_t css_body(css_cur_t *c, css_emit_t *e)
     }
 }
 
+/* `@media` prelude (text up to '{'): `[only] [screen|all] [and] (min-width: Npx) [and (max-width: Npx)]`.
+   Anything else (other media features, `or`, comma lists, `not`) is a query nanokit can't
+   evaluate, so the block is dropped as a browser drops one it doesn't match. */
+static bool css_media_query(const char *s, size_t n, css_media_t *m)
+{
+    css_tok_t t[16];
+    size_t nt = 0, i = 0;
+    m->min_w = m->max_w = 0.0f;
+    /* Tokenise on spaces, keeping `(min-width:600px)` together even with spaces inside. */
+    while (i < n)
+    {
+        while (i < n && css_is_space(s[i]))
+        {
+            i++;
+        }
+        if (i >= n)
+        {
+            break;
+        }
+        size_t a = i;
+        int depth = 0;
+        for (; i < n && (depth > 0 || !css_is_space(s[i])); i++)
+        {
+            if (s[i] == '(')
+            {
+                depth++;
+            }
+            else if (s[i] == ')')
+            {
+                depth--;
+            }
+        }
+        if (nt >= 16)
+        {
+            return false;
+        }
+        t[nt].s = s + a;
+        t[nt].n = i - a;
+        nt++;
+    }
+    for (i = 0; i < nt; i++)
+    {
+        if (css_eqi_tok(&t[i], "only") || css_eqi_tok(&t[i], "screen") || css_eqi_tok(&t[i], "all") || css_eqi_tok(&t[i], "and"))
+        {
+            continue;
+        }
+        if (t[i].s[0] != '(' || t[i].s[t[i].n - 1] != ')')
+        {
+            return false;
+        }
+        /* (feature: value) */
+        char f[48];
+        size_t fn = 0, k = 1, end = t[i].n - 1;
+        while (k < end && css_is_space(t[i].s[k]))
+        {
+            k++;
+        }
+        while (k < end && t[i].s[k] != ':' && !css_is_space(t[i].s[k]) && fn < sizeof f - 1)
+        {
+            f[fn++] = css_lower(t[i].s[k++]);
+        }
+        f[fn] = '\0';
+        while (k < end && (css_is_space(t[i].s[k]) || t[i].s[k] == ':'))
+        {
+            k++;
+        }
+        size_t ve = end;
+        while (ve > k && css_is_space(t[i].s[ve - 1]))
+        {
+            ve--;
+        }
+        css_tok_t v = { t[i].s + k, ve - k };
+        nk_css_value_t val;
+        if (ve <= k || !css_value(&v, NK_PROP_WIDTH, CSS_F_LEN, &val) || val.unit != NK_UNIT_PX)
+        {
+            return false;       /* em/rem would need a font size; only px */
+        }
+        if (strcmp(f, "min-width") == 0)
+        {
+            m->min_w = fmaxf(m->min_w, val.num);
+        }
+        else if (strcmp(f, "max-width") == 0)
+        {
+            /* max-width: 0 can't be told from "none"; use the smallest positive width instead */
+            m->max_w = (m->max_w > 0.0f) ? fminf(m->max_w, fmaxf(val.num, 0.01f)) : fmaxf(val.num, 0.01f);
+        }
+        else
+        {
+            return false;
+        }
+    }
+    return nt > 0;
+}
+
+static css_res_t css_rule(nk_sheet_t *sheet, css_cur_t *c, const css_media_t *media);
+
+/* Cursor at '@media': parses the query, then the rules inside the block. */
+static css_res_t css_media(nk_sheet_t *sheet, css_cur_t *c)
+{
+    char q[CSS_TEXT_MAX];
+    bool trunc;
+    char stop;
+    css_media_t m;
+    c->p += 6;      /* "@media" */
+    size_t qn = css_read(c, "{};", q, sizeof q, &trunc, &stop);
+    if (stop != '{')
+    {
+        if (stop != '\0')
+        {
+            c->p++;
+        }
+        return CSS_OK;
+    }
+    c->p++;
+    if (trunc || !css_media_query(q, qn, &m))
+    {
+        css_cur_t d = { c->p - 1, c->end };
+        css_skip_block(&d);
+        c->p = d.p;
+        return CSS_OK;
+    }
+    for (;;)
+    {
+        css_skip_ws(c);
+        if (c->p >= c->end)
+        {
+            return CSS_OK;
+        }
+        if (*c->p == '}')
+        {
+            c->p++;
+            return CSS_OK;
+        }
+        if (*c->p == '@')
+        {
+            css_skip_at_rule(c);    /* no nested at-rules */
+            continue;
+        }
+        if (css_rule(sheet, c, &m) == CSS_FULL)
+        {
+            return CSS_FULL;
+        }
+    }
+}
+
 /* One style rule. Selector text is read up to '{'; stray ';' or '}'
    are consumed and ignored. */
-static css_res_t css_rule(nk_sheet_t *sheet, css_cur_t *c)
+static css_res_t css_rule(nk_sheet_t *sheet, css_cur_t *c, const css_media_t *media)
 {
     char sel[CSS_TEXT_MAX];
     bool trunc;
@@ -1568,6 +1720,8 @@ static css_res_t css_rule(nk_sheet_t *sheet, css_cur_t *c)
     nk_rule_t *rl = &sheet->rules[rule];
     rl->decl_first = sheet->decl_count;
     rl->order = rule;           /* index doubles as source-order counter across calls */
+    rl->media_min_w = media->min_w;
+    rl->media_max_w = media->max_w;
     sheet->rule_count++;
 
     css_emit_t e = { sheet->decls, &sheet->decl_count, NK_CSS_MAX_DECLS };
@@ -1599,6 +1753,7 @@ bool nk_css_parse(nk_sheet_t *sheet, const char *src, size_t len)
     {
         return true;
     }
+    css_media_t no_media = { 0.0f, 0.0f };
     c.p = src;
     c.end = src + len;
     for (;;)
@@ -1615,10 +1770,18 @@ bool nk_css_parse(nk_sheet_t *sheet, const char *src, size_t len)
         }
         if (*c.p == '@')
         {
+            if (css_eqi(c.p, (size_t)(c.end - c.p) < 6 ? (size_t)(c.end - c.p) : 6, "@media"))
+            {
+                if (css_media(sheet, &c) == CSS_FULL)
+                {
+                    return false;
+                }
+                continue;
+            }
             css_skip_at_rule(&c);
             continue;
         }
-        if (css_rule(sheet, &c) == CSS_FULL)
+        if (css_rule(sheet, &c, &no_media) == CSS_FULL)
         {
             return false;
         }

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%}
+body{font-size:15px;color:#1c1c1a;background-color:#f7f6f2}
+.page{display:flex;flex-direction:column;gap:8px;padding:16px}
+.panel{padding:12px;background-color:#e8e6df}
+.side{display:none;width:120px;padding:12px;background-color:#d6d3c9}
+.row{display:flex;gap:8px}
+.main{flex:1;padding:12px;background-color:#e8e6df}
+.label::after{}
+@media (min-width: 600px) {
+  .page{padding:32px;background-color:#efede6}
+  .side{display:block}
+  .main{background-color:#f3d7cc}
+}
+@media screen and (min-width: 900px) and (max-width: 1200px) {
+  .main{background-color:#cfe3d4}
+}
+@media (max-width: 500px) { .panel{background-color:#f0c8c8} }
+@media (prefers-color-scheme: dark) { .panel{background-color:#000} }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="panel">narrow: pink panel (max-width 500)</div>
+  <div class="row"><div class="side">sidebar from 600</div><div class="main">main: grey, 600+ salmon, 900-1200 green</div></div>
+</div>
+</body>
+</html>

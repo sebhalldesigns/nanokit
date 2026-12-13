@@ -61,6 +61,12 @@ void nk_style_resolve(const nk_dom_t *dom, const nk_sheet_t *sheet, uint32_t ua_
 /* The element :focus matches in later nk_style_resolve calls (NK_NODE_NONE: none). */
 void nk_style_set_focus(nk_node_t n);
 
+/* Viewport width in px for @media (min-width / max-width) rules; rules outside their range are
+   skipped by nk_style_resolve. nk_style_media_state() is a hash of which media rules are on:
+   when it changes after a resize, the styles must be resolved again. */
+void nk_style_set_viewport(float width);
+uint32_t nk_style_media_state(const nk_sheet_t *sheet);
+
 /* True if `sel` (from a sheet parsed by nk_css_parse) matches `node`; no :hover/:active state.
    Used by the JS bridge for querySelector. */
 bool nk_style_selector_match(const nk_dom_t *dom, const nk_sheet_t *sheet, const nk_selector_t *sel, nk_node_t node);

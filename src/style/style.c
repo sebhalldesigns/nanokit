@@ -57,6 +57,7 @@ typedef struct
 ***************************************************************/
 
 static nk_node_t g_focus = NK_NODE_NONE;   /* :focus target (nk_style_set_focus) */
+static float g_viewport_w;                 /* @media width (nk_style_set_viewport) */
 
 /* Scratch for one node's matched rules. Static (not stack) because a
    sheet holds up to NK_CSS_MAX_RULES rules and the call is not reentrant. */
@@ -252,6 +253,12 @@ static void style_apply_list(nk_style_t *st, const nk_decl_t *d, uint32_t n)
     }
 }
 
+/* A rule inside an @media block applies only while the viewport width is in its range. */
+static bool style_rule_on(const nk_rule_t *r)
+{
+    return g_viewport_w >= r->media_min_w && (r->media_max_w <= 0.0f || g_viewport_w <= r->media_max_w);
+}
+
 static void style_cascade(const style_ctx_t *cx, nk_node_t node, nk_style_t *st, uint32_t ua_rule_count)
 {
     const nk_sheet_t *sheet = cx->sheet;
@@ -264,6 +271,10 @@ static void style_cascade(const style_ctx_t *cx, nk_node_t node, nk_style_t *st,
         uint32_t k;
 
         if (sel->count == 0 || sel->rule >= sheet->rule_count)
+        {
+            continue;
+        }
+        if (!style_rule_on(&sheet->rules[sel->rule]))
         {
             continue;
         }
@@ -440,6 +451,25 @@ void nk_style_resolve(const nk_dom_t *dom, const nk_sheet_t *sheet, uint32_t ua_
         style_resolve_font_size(st, parent_px);
         style_resolve_letter_spacing(st);
     }
+}
+
+void nk_style_set_viewport(float width)
+{
+    g_viewport_w = width;
+}
+
+uint32_t nk_style_media_state(const nk_sheet_t *sheet)
+{
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < sheet->rule_count; i++)
+    {
+        const nk_rule_t *r = &sheet->rules[i];
+        if (r->media_min_w > 0.0f || r->media_max_w > 0.0f)
+        {
+            h = (h ^ (style_rule_on(r) ? 2u : 1u)) * 16777619u;
+        }
+    }
+    return h;
 }
 
 void nk_style_set_focus(nk_node_t n)

@@ -68,6 +68,7 @@ static nk_action_fn g_action_fn;
 static void *g_action_user;
 static nk_node_t g_hover = NK_NODE_NONE, g_active = NK_NODE_NONE;
 static float g_vw, g_vh;
+static uint32_t g_media_state;  /* nk_style_media_state() at the last style pass */
 static bool g_laid_out;     /* the tree has a layout for g_vw x g_vh */
 static const nk_resource_t *g_res;
 static size_t g_res_count;
@@ -1201,6 +1202,7 @@ bool nk_load_html(const char *html, size_t len)
     /* Scripts run on the finished DOM, before the first style pass, so their edits cost nothing extra. */
     nk_js_run_page_scripts();
     nk_style_resolve(&g_dom, &g_sheet, g_ua_rules, NK_NODE_NONE, NK_NODE_NONE, g_style);
+    g_media_state = nk_style_media_state(&g_sheet);
     nk_trace("load: parsed+styled");
     g_root = build_element(0);
     g_laid_out = false;
@@ -1270,6 +1272,7 @@ static void restyle(void)
         nk_style_set_focus(NK_NODE_NONE);
     }
     nk_style_resolve(&g_dom, &g_sheet, g_ua_rules, g_hover, g_active, g_style);
+    g_media_state = nk_style_media_state(&g_sheet);
     reset_tree();
     g_root = build_element(0);
     if (g_root)
@@ -1835,6 +1838,12 @@ void nk_layout(float width, float height)
     }
     g_vw = width;
     g_vh = height;
+    nk_style_set_viewport(width);
+    if (nk_style_media_state(&g_sheet) != g_media_state)
+    {
+        restyle();      /* a breakpoint was crossed: re-resolve, rebuild and lay out */
+        return;
+    }
     calc_layout();
 }
 

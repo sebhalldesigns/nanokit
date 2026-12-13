@@ -46,7 +46,7 @@
 static const char prelude[] = JS_SRC(
 (function(){
 const N = __nk;
-const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click', 'input', 'change', 'focus', 'blur', 'keydown'];
+const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click', 'input', 'change', 'focus', 'blur', 'keydown', 'transitionend'];
 const STYLE_PROPS = ['display','overflowX','overflowY','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','fontFamily','letterSpacing','whiteSpace','textOverflow','lineClamp','lineHeight','textAlign'];
 let els = new Map();
 let weak = new Map();
@@ -193,7 +193,8 @@ globalThis.__dispatch = (ti, id, x, y, key, mods) => {
   let stop = false;
   const ev = { type, target: wrap(id), clientX: x, clientY: y, button: 0, pointerType: 'mouse', defaultPrevented: false,
     stopPropagation() { stop = true; }, preventDefault() { this.defaultPrevented = true; } };
-  if (key !== undefined) { ev.key = key; ev.shiftKey = !!(mods & 1); ev.ctrlKey = !!(mods & 2); ev.altKey = !!(mods & 4); ev.metaKey = false; }
+  if (type === 'transitionend') { ev.propertyName = key; }
+  else if (key !== undefined) { ev.key = key; ev.shiftKey = !!(mods & 1); ev.ctrlKey = !!(mods & 2); ev.altKey = !!(mods & 4); ev.metaKey = false; }
   const bubbles = type !== 'focus' && type !== 'blur';
   for (let e = ev.target; e && !stop; e = bubbles ? e.parentElement : null) {
     const l = e._l && e._l[type];

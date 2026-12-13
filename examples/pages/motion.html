@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%}
+body{font-size:14px;color:#1d1d22;background-color:#f3f3f6}
+.page{display:flex;flex-direction:column;height:100%;padding:16px;gap:14px}
+.btn{padding:10px 14px;border-radius:8px;background-color:#3478f6;color:#ffffff;width:160px}
+.lane{height:60px;border-radius:10px;background-color:#e6e6ec;overflow:hidden}
+.box{width:100px;height:60px;border-radius:10px;background-color:#e5484d;color:#ffffff;padding:20px 12px;
+  transition:opacity 400ms linear, transform 400ms ease-out}
+.box.on{opacity:0.25;transform:translateX(200px)}
+.fade{width:100%;height:60px;border-radius:10px;background-color:#30a46c;color:#ffffff;padding:20px 12px;
+  transition:opacity 300ms ease-in-out}
+.fade.on{opacity:0}
+.sheet{height:120px;border-radius:12px;background-color:#1d1d22;color:#ffffff;padding:16px;
+  transform:translateY(60%);opacity:0;transition:transform 350ms ease-out, opacity 350ms ease-out}
+.sheet.on{transform:translateY(0);opacity:1}
+.log{font-size:12px;color:#6b6b76}
+</style>
+</head>
+<body>
+<div class="page">
+  <div id="go" class="btn">Toggle all</div>
+  <div class="lane"><div id="a" class="box">slide + fade</div></div>
+  <div id="b" class="fade">fade (ease-in-out)</div>
+  <div id="c" class="sheet">sheet: translateY(60%) to 0</div>
+  <p id="log" class="log">idle</p>
+</div>
+<script>
+var els = ['a', 'b', 'c'].map(function (i) { return document.getElementById(i); });
+var log = document.getElementById('log');
+document.getElementById('go').addEventListener('click', function () {
+  els.forEach(function (e) { e.classList.toggle('on'); });
+});
+els.forEach(function (e) {
+  e.addEventListener('transitionend', function (ev) { log.textContent = 'transitionend ' + e.id + ' ' + ev.propertyName; });
+});
+</script>
+</body>
+</html>

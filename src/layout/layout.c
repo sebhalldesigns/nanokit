@@ -921,7 +921,209 @@ static void paint_indicator(nk_node_t n, float x, float y)
     }
 }
 
+/* ---- Motion: opacity, translate and their transitions ---------------------------------------------
+   Every element keeps the values it is currently drawn with (g_anim). restyle() compares them with the
+   freshly resolved style and, when `transition` covers the change, eases towards the new value over
+   real time; otherwise they snap. Painting and hit-testing read the current values only, so layout
+   is never touched (as in CSS). Opacity is applied as NanoVG global alpha per element, multiplied
+   down the tree: overlapping children of a translucent parent show through each other (no group
+   compositing; that would need an offscreen pass per element). */
+
+typedef struct
+{
+    bool init, active;
+    float cur[3], from[3], to[3];   /* opacity, translate-x, translate-y */
+    uint8_t cu[2], tu[2];           /* units of translate x/y: current, target (PX | PERCENT) */
+    uint8_t props;                  /* what is easing (NK_TRANS_*), for transitionend */
+    double t0;
+    float ms;
+    uint8_t ease;
+} anim_t;
+
+static anim_t g_anim[NK_DOM_MAX_NODES];
+static uint32_t g_nactive;
+static float g_alpha = 1.0f;
+
+static float ease_eval(int kind, float x)
+{
+    static const float P[5][4] = { { 0.25f, 0.1f, 0.25f, 1.0f }, { 0, 0, 1, 1 }, { 0.42f, 0, 1, 1 }, { 0, 0, 0.58f, 1 }, { 0.42f, 0, 0.58f, 1 } };
+    if (kind == NK_EASE_LINEAR || kind < 0 || kind > NK_EASE_IN_OUT)
+    {
+        return x;
+    }
+    const float *p = P[kind];
+    float lo = 0.0f, hi = 1.0f, t = x;
+    for (int i = 0; i < 24; i++)
+    {
+        t = (lo + hi) * 0.5f;
+        float u = 1.0f - t;
+        float bx = 3.0f * u * u * t * p[0] + 3.0f * u * t * t * p[2] + t * t * t;
+        if (bx < x) { lo = t; } else { hi = t; }
+    }
+    float u = 1.0f - t;
+    return 3.0f * u * u * t * p[1] + 3.0f * u * t * t * p[3] + t * t * t;
+}
+
+static void anim_target(nk_node_t n, float to[3], uint8_t tu[2])
+{
+    const nk_style_t *s = &g_style[n];
+    const nk_css_value_t *o = &s->v[NK_PROP_OPACITY];
+    to[0] = o->unit == NK_UNIT_NUMBER ? fminf(o->num, 1.0f) : 1.0f;
+    for (int a = 0; a < 2; a++)
+    {
+        const nk_css_value_t *v = &s->v[NK_PROP_TRANSLATE_X + a];
+        bool ok = v->unit == NK_UNIT_PX || v->unit == NK_UNIT_PERCENT;
+        to[1 + a] = ok ? v->num : 0.0f;
+        tu[a] = ok ? v->unit : NK_UNIT_PX;
+    }
+}
+
+/* After a style pass: start, redirect or snap each element's motion. */
+static void anim_retarget(void)
+{
+    double now = scroll_now_ms();
+    g_nactive = 0;
+    for (nk_node_t n = 0; n < g_dom.node_count; n++)
+    {
+        anim_t *a = &g_anim[n];
+        if (n != 0 && !nk_dom_attached(&g_dom, n))
+        {
+            a->init = a->active = false;    /* detached (its id may be reused): forget */
+            continue;
+        }
+        float to[3];
+        uint8_t tu[2];
+        anim_target(n, to, tu);
+        if (!a->init)
+        {
+            memset(a, 0, sizeof *a);
+            a->init = true;
+            memcpy(a->cur, to, sizeof to);
+            memcpy(a->to, to, sizeof to);
+            memcpy(a->cu, tu, sizeof tu);
+            memcpy(a->tu, tu, sizeof tu);
+            continue;
+        }
+        if (a->tu[0] != tu[0] || a->tu[1] != tu[1] || memcmp(a->to, to, sizeof to))
+        {
+            const nk_style_t *s = &g_style[n];
+            int mask = (int)s->v[NK_PROP_TRANSITION_PROPS].num;
+            float ms = s->v[NK_PROP_TRANSITION_MS].num;
+            memcpy(a->from, a->cur, sizeof to);
+            uint8_t fu[2] = { a->cu[0], a->cu[1] };
+            memcpy(a->to, to, sizeof to);
+            memcpy(a->tu, tu, sizeof tu);
+            a->props = 0;
+            /* a component eases only if its property is listed and the units agree; else it snaps */
+            if (a->from[0] != to[0])
+            {
+                if ((mask & NK_TRANS_OPACITY) && ms > 0.0f) { a->props |= NK_TRANS_OPACITY; } else { a->cur[0] = to[0]; }
+            }
+            for (int k = 0; k < 2; k++)
+            {
+                if (a->from[1 + k] == to[1 + k] && fu[k] == tu[k]) { continue; }
+                if ((mask & NK_TRANS_TRANSFORM) && ms > 0.0f && fu[k] == tu[k]) { a->props |= NK_TRANS_TRANSFORM; }
+                else { a->cur[1 + k] = to[1 + k]; a->cu[k] = tu[k]; }
+            }
+            a->active = a->props != 0;
+            a->t0 = now;
+            a->ms = ms;
+            a->ease = (uint8_t)s->v[NK_PROP_TRANSITION_EASE].num;
+        }
+        g_nactive += a->active;
+    }
+}
+
+/* Advance the running transitions to `now`; fires transitionend for the finished ones. True while any runs. */
+static bool anim_step(double now)
+{
+    if (!g_nactive)
+    {
+        return false;
+    }
+    struct { nk_node_t n; uint8_t props; } done[32];
+    int nd = 0;
+    for (nk_node_t n = 0; n < g_dom.node_count; n++)
+    {
+        anim_t *a = &g_anim[n];
+        if (!a->active)
+        {
+            continue;
+        }
+        float p = (float)((now - a->t0) / a->ms);
+        if (p >= 1.0f)
+        {
+            memcpy(a->cur, a->to, sizeof a->cur);
+            memcpy(a->cu, a->tu, sizeof a->cu);
+            a->active = false;
+            g_nactive--;
+            if (nd < 32) { done[nd].n = n; done[nd++].props = a->props; }
+            continue;
+        }
+        float e = ease_eval(a->ease, p < 0.0f ? 0.0f : p);
+        for (int k = 0; k < 3; k++)
+        {
+            a->cur[k] = a->from[k] + (a->to[k] - a->from[k]) * e;
+        }
+    }
+    for (int i = 0; i < nd; i++)
+    {
+        if (done[i].props & NK_TRANS_OPACITY) { nk_js_fire(EV_TRANSITIONEND, done[i].n, "opacity", 0, NULL); }
+        if (done[i].props & NK_TRANS_TRANSFORM) { nk_js_fire(EV_TRANSITIONEND, done[i].n, "transform", 0, NULL); }
+    }
+    if (nd)
+    {
+        nk_layout_refresh();
+    }
+    return g_nactive > 0;
+}
+
+/* Where a box is drawn relative to its layout position (translate), in px. */
+static void box_shift(const box_t *b, YGNodeRef y, float *dx, float *dy)
+{
+    *dx = *dy = 0.0f;
+    if (b->is_text)
+    {
+        return;
+    }
+    const anim_t *a = &g_anim[b->owner];
+    if (!a->init)
+    {
+        return;
+    }
+    *dx = a->cu[0] == NK_UNIT_PERCENT ? a->cur[1] * YGNodeLayoutGetWidth(y) * 0.01f : a->cur[1];
+    *dy = a->cu[1] == NK_UNIT_PERCENT ? a->cur[2] * YGNodeLayoutGetHeight(y) * 0.01f : a->cur[2];
+}
+
+static bool box_moves(const box_t *b)
+{
+    const anim_t *a = &g_anim[b->owner];
+    return !b->is_text && a->init && (a->cur[1] != 0.0f || a->cur[2] != 0.0f || a->active);
+}
+
+
+static void paint_box_inner(YGNodeRef y, float ox, float oy);
+
 static void paint_box(YGNodeRef y, float ox, float oy)
+{
+    const box_t *b = YGNodeGetContext(y);
+    float dx, dy;
+    box_shift(b, y, &dx, &dy);
+    float alpha = g_alpha;
+    if (!b->is_text)
+    {
+        g_alpha *= g_anim[b->owner].init ? g_anim[b->owner].cur[0] : 1.0f;
+    }
+    if (g_alpha > 0.002f)
+    {
+        nvgGlobalAlpha(g_vg, g_alpha);
+        paint_box_inner(y, ox + dx, oy + dy);
+    }
+    g_alpha = alpha;
+    nvgGlobalAlpha(g_vg, g_alpha);
+}
+
+static void paint_box_inner(YGNodeRef y, float ox, float oy)
 {
     const box_t *b = YGNodeGetContext(y);
     if (YGNodeStyleGetDisplay(y) == YGDisplayNone)
@@ -1073,7 +1275,7 @@ static void paint_box(YGNodeRef y, float ox, float oy)
         {
             /* Cull children entirely outside the clip: long scrolled lists stay cheap. */
             float cx = x - sx + YGNodeLayoutGetLeft(c), cy = yy - sy + YGNodeLayoutGetTop(c);
-            if (cx >= x + w || cy >= yy + h || cx + YGNodeLayoutGetWidth(c) <= x || cy + YGNodeLayoutGetHeight(c) <= yy)
+            if (!box_moves(YGNodeGetContext(c)) && (cx >= x + w || cy >= yy + h || cx + YGNodeLayoutGetWidth(c) <= x || cy + YGNodeLayoutGetHeight(c) <= yy))
             {
                 continue;
             }
@@ -1242,6 +1444,10 @@ static nk_node_t hit_box(YGNodeRef y, float ox, float oy, float px, float py)
     {
         return NK_NODE_NONE;
     }
+    float dx, dy;
+    box_shift(b, y, &dx, &dy);
+    ox += dx;
+    oy += dy;
     float x = ox + YGNodeLayoutGetLeft(y), yy = oy + YGNodeLayoutGetTop(y);
     float w = YGNodeLayoutGetWidth(y), h = YGNodeLayoutGetHeight(y);
     bool inside = px >= x && py >= yy && px < x + w && py < yy + h;
@@ -1293,6 +1499,7 @@ static void restyle(void)
         nk_style_set_focus(NK_NODE_NONE);
     }
     nk_style_resolve(&g_dom, &g_sheet, g_ua_rules, g_hover, g_active, g_style);
+    anim_retarget();
     g_media_state = nk_style_media_state(&g_sheet);
     reset_tree();
     g_root = build_element(0);
@@ -1558,6 +1765,7 @@ void nk_set_touch_input(bool on)
 bool nk_tick(double t)
 {
     bool anim = scroll_tick(t);
+    anim |= anim_step(scroll_now_ms());
     if (g_touch && g_tp.down && !g_tp.armed && !g_tp.dragging)
     {
         if (scroll_now_ms() - g_tp.ms >= TOUCH_ARM_MS)
@@ -1691,6 +1899,10 @@ static void box_page_pos(const box_t *b, float *ox, float *oy)
     {
         x += YGNodeLayoutGetLeft(q);
         y += YGNodeLayoutGetTop(q);
+        float sdx, sdy;
+        box_shift(YGNodeGetContext(q), q, &sdx, &sdy);
+        x += sdx;
+        y += sdy;
         YGNodeRef p = YGNodeGetParent(q);
         const box_t *pb = p ? YGNodeGetContext(p) : NULL;
         if (pb && pb->scroll)
@@ -1875,6 +2087,7 @@ void nk_layout(float width, float height)
 
 void nk_paint(void)
 {
+    anim_step(scroll_now_ms());
     if (g_root)
     {
         paint_box(g_root, 0, 0);

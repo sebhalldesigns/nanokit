@@ -202,6 +202,7 @@ static const css_longhand_t CSS_LONGHANDS[] =
     { "letter-spacing",   NK_PROP_LETTER_SPACING,   CSS_F_KW | CSS_F_LEN | CSS_F_NEG },
     { "white-space",      NK_PROP_WHITE_SPACE,      CSS_F_KW },
     { "text-overflow",    NK_PROP_TEXT_OVERFLOW,    CSS_F_KW },
+    { "opacity",          NK_PROP_OPACITY,          CSS_F_NUM },
     { "line-clamp",       NK_PROP_LINE_CLAMP,       CSS_F_KW | CSS_F_NUM },
     { "-webkit-line-clamp", NK_PROP_LINE_CLAMP,     CSS_F_KW | CSS_F_NUM },
     { "text-align",       NK_PROP_TEXT_ALIGN,       CSS_F_KW },
@@ -1366,6 +1367,90 @@ static css_res_t css_font_family(const char *v, size_t vn, nk_decl_t *tmp, uint3
     return CSS_OK;
 }
 
+/* transform: none | translate(x[, y]) | translateX(x) | translateY(y), several functions allowed (the last
+   one per axis wins). Lengths in px or %; other functions (scale, rotate) are skipped. */
+static css_res_t css_transform(const css_tok_t *t, size_t nt, nk_decl_t *tmp, uint32_t *nout)
+{
+    nk_css_value_t x = css_mk(NK_UNIT_PX, 0.0f), y = css_mk(NK_UNIT_PX, 0.0f);
+    for (size_t i = 0; i < nt; i++)
+    {
+        if (css_eqi_tok(&t[i], "none"))
+        {
+            continue;
+        }
+        const char *s = t[i].s;
+        size_t n = t[i].n, p = 0;
+        while (p < n && s[p] != '(')
+        {
+            p++;
+        }
+        if (p == n || s[n - 1] != ')')
+        {
+            return CSS_SKIP;
+        }
+        css_tok_t args[2];
+        size_t na = 0;
+        if (!css_tokenize(s + p + 1, n - p - 2, args, 2, &na) || na < 1)
+        {
+            return CSS_SKIP;
+        }
+        nk_css_value_t a, b = css_mk(NK_UNIT_PX, 0.0f);
+        if (!css_value(&args[0], NK_PROP_TRANSLATE_X, CSS_F_LEN | CSS_F_NEG, &a) || (a.unit != NK_UNIT_PX && a.unit != NK_UNIT_PERCENT))
+        {
+            return CSS_SKIP;
+        }
+        if (na == 2 && (!css_value(&args[1], NK_PROP_TRANSLATE_Y, CSS_F_LEN | CSS_F_NEG, &b) || (b.unit != NK_UNIT_PX && b.unit != NK_UNIT_PERCENT)))
+        {
+            return CSS_SKIP;
+        }
+        if (css_eqi(s, p, "translate")) { x = a; y = b; }
+        else if (css_eqi(s, p, "translatex") && na == 1) { x = a; }
+        else if (css_eqi(s, p, "translatey") && na == 1) { y = a; }
+        else { return CSS_SKIP; }
+    }
+    tmp[0].prop = (uint8_t)NK_PROP_TRANSLATE_X;
+    tmp[0].value = x;
+    tmp[1].prop = (uint8_t)NK_PROP_TRANSLATE_Y;
+    tmp[1].value = y;
+    *nout = 2;
+    return CSS_OK;
+}
+
+/* transition: <property> <duration> [<timing-function>] [<delay>], properties opacity | transform | all
+   (others are ignored). A comma list is merged: the first duration and timing function apply to all. */
+static css_res_t css_transition(const css_tok_t *t, size_t nt, nk_decl_t *tmp, uint32_t *nout)
+{
+    float mask = 0.0f, ms = -1.0f, ease = (float)NK_EASE_EASE;
+    bool have_ease = false;
+    for (size_t i = 0; i < nt; i++)
+    {
+        float num;
+        size_t u;
+        if (css_eqi_tok(&t[i], "opacity")) { mask = (float)((int)mask | NK_TRANS_OPACITY); }
+        else if (css_eqi_tok(&t[i], "transform")) { mask = (float)((int)mask | NK_TRANS_TRANSFORM); }
+        else if (css_eqi_tok(&t[i], "all")) { mask = (float)((int)mask | NK_TRANS_OPACITY | NK_TRANS_TRANSFORM); }
+        else if (!have_ease && css_eqi_tok(&t[i], "linear")) { ease = (float)NK_EASE_LINEAR; have_ease = true; }
+        else if (!have_ease && css_eqi_tok(&t[i], "ease-in")) { ease = (float)NK_EASE_IN; have_ease = true; }
+        else if (!have_ease && css_eqi_tok(&t[i], "ease-out")) { ease = (float)NK_EASE_OUT; have_ease = true; }
+        else if (!have_ease && css_eqi_tok(&t[i], "ease-in-out")) { ease = (float)NK_EASE_IN_OUT; have_ease = true; }
+        else if (css_eqi_tok(&t[i], "ease")) { have_ease = true; }
+        else if (ms < 0.0f && css_num(&t[i], &num, &u) && u < t[i].n)
+        {
+            size_t un = t[i].n - u;
+            if (css_eqi(t[i].s + u, un, "ms")) { ms = num; }
+            else if (css_eqi(t[i].s + u, un, "s")) { ms = num * 1000.0f; }
+        }
+    }
+    tmp[0].prop = (uint8_t)NK_PROP_TRANSITION_PROPS;
+    tmp[0].value = css_mk(NK_UNIT_NUMBER, mask);
+    tmp[1].prop = (uint8_t)NK_PROP_TRANSITION_MS;
+    tmp[1].value = css_mk(NK_UNIT_NUMBER, ms < 0.0f ? 0.0f : ms);
+    tmp[2].prop = (uint8_t)NK_PROP_TRANSITION_EASE;
+    tmp[2].value = css_mk(NK_UNIT_NUMBER, ease);
+    *nout = 3;
+    return CSS_OK;
+}
+
 static css_res_t css_expand(const char *name, const css_tok_t *t, size_t nt, nk_decl_t *tmp, uint32_t *nout)
 {
     nk_css_value_t v;
@@ -1389,6 +1474,14 @@ static css_res_t css_expand(const char *name, const css_tok_t *t, size_t nt, nk_
     if (strcmp(name, "border") == 0)
     {
         return css_border(t, nt, tmp, nout);
+    }
+    if (strcmp(name, "transform") == 0)
+    {
+        return css_transform(t, nt, tmp, nout);
+    }
+    if (strcmp(name, "transition") == 0)
+    {
+        return css_transition(t, nt, tmp, nout);
     }
     if (strcmp(name, "gap") == 0)
     {

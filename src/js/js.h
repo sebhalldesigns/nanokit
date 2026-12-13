@@ -31,7 +31,7 @@ extern "C" {
 ***************************************************************/
 
 /* Event types, in the order of the prelude's TYPES table. */
-enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_INPUT, EV_CHANGE, EV_FOCUS, EV_BLUR, EV_KEYDOWN, EV_COUNT };
+enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_INPUT, EV_CHANGE, EV_FOCUS, EV_BLUR, EV_KEYDOWN, EV_TRANSITIONEND, EV_COUNT };
 
 /***************************************************************
 ** MARK: TYPEDEFS

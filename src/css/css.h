@@ -63,6 +63,11 @@ typedef enum
     NK_PROP_WHITE_SPACE,    /* normal | nowrap (inherited) */
     NK_PROP_TEXT_OVERFLOW,  /* clip | ellipsis */
     NK_PROP_LINE_CLAMP,     /* number of lines, or keyword none (-webkit-line-clamp) */
+    NK_PROP_OPACITY,        /* number 0..1 (not inherited) */
+    NK_PROP_TRANSLATE_X, NK_PROP_TRANSLATE_Y,   /* from `transform`: px or % of the element's own size */
+    NK_PROP_TRANSITION_PROPS,   /* number: bit 1 = opacity, bit 2 = transform */
+    NK_PROP_TRANSITION_MS,      /* number: duration in ms */
+    NK_PROP_TRANSITION_EASE,    /* number: NK_EASE_* */
     NK_PROP_COUNT
 } nk_prop_t;
 
@@ -94,6 +99,9 @@ typedef enum
     NK_KW_CLIP, NK_KW_ELLIPSIS, NK_KW_CLAMP_NONE,
     NK_KW_FAMILY_ICON, NK_KW_FAMILY_ICON_FILL  /* font-family: Phosphor | Phosphor Fill */
 } nk_kw_t;
+
+enum { NK_TRANS_OPACITY = 1, NK_TRANS_TRANSFORM = 2 };
+enum { NK_EASE_EASE, NK_EASE_LINEAR, NK_EASE_IN, NK_EASE_OUT, NK_EASE_IN_OUT };
 
 typedef struct
 {

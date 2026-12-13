@@ -124,6 +124,13 @@ typedef struct
     size_t len;
     uint32_t version;           /* changes whenever the value changes (typing, JS, nk_focus_set_value) */
     const char *placeholder;    /* or NULL */
+    /* What a native editor needs to look exactly like nanokit's own text: */
+    const char *font_file;      /* bundled font resource name, e.g. "Inter-Medium.ttf" */
+    float letter_spacing;       /* px between glyphs */
+    float baseline;             /* content box top to the first line's baseline, px (nanokit's placement) */
+    float pad_l, pad_t, pad_r, pad_b;   /* padding: text is drawn (and clipped) under it */
+    float scroll_x, scroll_y;   /* the text's scroll inside the content box */
+    uint32_t caret, anchor;     /* selection as byte offsets into value (equal: no selection) */
 } nk_focus_info_t;
 /* The focused field, if any (kind NONE and false otherwise). */
 bool nk_focus_info(nk_focus_info_t *out);

@@ -58,11 +58,13 @@ static UITextField *g_field;
 static UITextView *g_view;
 static nk_field_kind_t g_kind;
 static uint32_t g_version;          /* value version the native editor shows */
-static NSString *g_font_name;       /* registered Inter PostScript name, or nil */
+static NSMutableDictionary<NSString *, NSString *> *g_font_names;   /* resource file -> PostScript name */
 static char *g_debug_text;          /* --type-native */
 static float g_keyboard_h = -1.0f;
 static int g_bench;                 /* --type-bench: characters left to type */
 static NSTimer *g_bench_timer;
+static NSUInteger g_edit_loc, g_edit_len;   /* range of the edit in flight in the textarea */
+static BOOL g_scroll_set;           /* the textarea's initial scroll offset has been applied */
 
 /***************************************************************
 ** MARK: STATIC FUNCTION DEFS
@@ -78,10 +80,15 @@ static void redraw(void)
     }
 }
 
-static UIFont *font_of(float size)
+static UIFont *font_of(const char *file, float size)
 {
-    UIFont *f = g_font_name ? [UIFont fontWithName:g_font_name size:size] : nil;
-    return f ? f : [UIFont systemFontOfSize:size];
+    NSString *ps = file ? g_font_names[[NSString stringWithUTF8String:file]] : nil;
+    UIFont *f = ps ? [UIFont fontWithName:ps size:size] : nil;
+    if (!f)
+    {
+        return [UIFont systemFontOfSize:size];
+    }
+    return f;
 }
 
 static UIColor *color_of(uint32_t rgba)
@@ -92,9 +99,12 @@ static UIColor *color_of(uint32_t rgba)
 
 static void register_inter(void)
 {
+    /* Every bundled Inter / Inter Display weight, so the editor uses the file nanokit draws with. */
+    g_font_names = [NSMutableDictionary dictionary];
     for (size_t i = 0; i < nk_font_res_count; i++)
     {
-        if (strcmp(nk_font_res[i].name, "Inter-Regular.ttf"))
+        const char *n = nk_font_res[i].name;
+        if (strncmp(n, "Inter", 5))
         {
             continue;
         }
@@ -107,23 +117,172 @@ static void register_inter(void)
             /* Already registered (a second init) is fine: the name still resolves. */
             CTFontManagerRegisterGraphicsFont(cg, &err);
             if (err) { CFRelease(err); }
-            g_font_name = ps ? (__bridge_transfer NSString *)ps : nil;
+            if (ps)
+            {
+                g_font_names[[NSString stringWithUTF8String:n]] = (__bridge_transfer NSString *)ps;
+            }
             CGFontRelease(cg);
         }
         if (dp) { CGDataProviderRelease(dp); }
     }
 }
 
-/* Text attributes matching nanokit: font, colour, fixed line height with the glyphs centred. */
-static NSDictionary *text_attrs(const nk_focus_info_t *fi)
+/* Distance from a line's top to its baseline when UIKit lays out a fixed-height line (minimum =
+   maximum line height) in this font: measured, as UIKit's placement of the slack differs by OS. */
+static CGFloat uikit_baseline(UIFont *font, NSParagraphStyle *ps)
 {
-    UIFont *font = font_of(fi->font_size);
+    NSTextStorage *ts = [[NSTextStorage alloc] initWithString:@"Hx" attributes:@{ NSFontAttributeName: font, NSParagraphStyleAttributeName: ps }];
+    NSLayoutManager *lm = [[NSLayoutManager alloc] init];
+    NSTextContainer *tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(1000, 1000)];
+    tc.lineFragmentPadding = 0;
+    [lm addTextContainer:tc];
+    [ts addLayoutManager:lm];
+    [lm ensureLayoutForTextContainer:tc];
+    CGRect lf = [lm lineFragmentRectForGlyphAtIndex:0 effectiveRange:NULL];
+    return lf.origin.y + [lm locationForGlyphAtIndex:0].y;
+}
+
+
+/* nanokit advances every glyph by a whole number of device pixels (fontstash rounds each advance,
+   no kerning) plus the letter-spacing. UIKit uses the exact advance, so the native text drifts and
+   wraps differently. The fix: give each character the kern that makes its advance equal to
+   nanokit's, i.e. round_px(adv) / scale - adv + letter-spacing (points). */
+typedef struct
+{
+    CTFontRef ct;               /* the font at 1000 pt: advances in thousandths of an em */
+    float size_px;              /* font size in device pixels, as nanokit hands it to fontstash */
+    float scale;                /* device pixels per point */
+    float spacing;              /* letter-spacing, points */
+    float size;                 /* font size, points */
+    CGFloat cache[0x300];
+    unsigned char have[0x300];
+} kern_ctx_t;
+
+static kern_ctx_t g_kc;
+
+static void kern_setup(const nk_focus_info_t *fi)
+{
+    if (g_kc.ct) { CFRelease(g_kc.ct); }
+    UIFont *f1000 = font_of(fi->font_file, 1000.0f);
+    g_kc.ct = (CTFontRef)CFRetain((__bridge CTFontRef)f1000);
+    g_kc.scale = (float)UIScreen.mainScreen.nativeScale;
+    g_kc.size = fi->font_size;
+    g_kc.size_px = fi->font_size * g_kc.scale;
+    g_kc.spacing = fi->letter_spacing;
+    memset(g_kc.have, 0, sizeof g_kc.have);
+}
+
+static CGFloat kern_of(unichar c)
+{
+    if (c < 0x300 && g_kc.have[c]) { return g_kc.cache[c]; }
+    CGFloat k = g_kc.spacing;
+    UniChar u = c;
+    CGGlyph g;
+    if (g_kc.ct && CTFontGetGlyphsForCharacters(g_kc.ct, &u, &g, 1) && g)
+    {
+        CGSize adv;
+        CTFontGetAdvancesForGlyphs(g_kc.ct, kCTFontOrientationHorizontal, &g, &adv, 1);
+        double em = adv.width / 1000.0;
+        /* fontstash: xadv = (short)(px_advance * 10), then (int)(xadv / 10 + 0.5) */
+        int tenth = (int)(em * g_kc.size_px * 10.0);
+        double px = (double)(int)(tenth / 10.0 + 0.5);
+        k = px / g_kc.scale - em * g_kc.size + g_kc.spacing;
+    }
+    if (c < 0x300) { g_kc.cache[c] = k; g_kc.have[c] = 1; }
+    return k;
+}
+
+/* Give every character in the range its own run and kern. A run of one character is shaped alone,
+   so CoreText applies no pair kerning, ligatures or contextual alternates across it (nanokit does no
+   OpenType shaping), and the kern makes its advance nanokit's. The run id is unique, so neighbours
+   never merge into one run, whatever was there before an edit. */
+static void apply_kern(NSMutableAttributedString *as, NSRange r)
+{
+    static NSUInteger run_id;
+    NSString *s = as.string;
+    NSUInteger len = as.length;
+    NSUInteger i = r.location, end = NSMaxRange(r) <= len ? NSMaxRange(r) : len;
+    /* Widen to whole words (UIKit snaps kerns to device pixels, so a sub-pixel kern is carried over the
+       word and the rounding error does not accumulate along the line). */
+    while (i > 0 && ![[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:[s characterAtIndex:i - 1]]) { i--; }
+    while (end > 0 && end < len && ![[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:[s characterAtIndex:end - 1]]) { end++; }
+    double sc = g_kc.scale > 0 ? g_kc.scale : 1.0;
+    [as beginEditing];
+    double want = 0, done = 0;
+    for (; i < end; i++)
+    {
+        unichar c = [s characterAtIndex:i];
+        want += kern_of(c);
+        double target = round(want * sc) / sc;
+        double k = target - done;
+        done = target;
+        if ([[NSCharacterSet whitespaceAndNewlineCharacterSet] characterIsMember:c]) { want = done = 0; }
+        [as addAttributes:@{ NSKernAttributeName: @(k), @"nk.run": @(run_id++) } range:NSMakeRange(i, 1)];
+    }
+    [as endEditing];
+}
+
+/* Attributes of a single-line field's runs (its line height is the field's own, no paragraph style). */
+static NSDictionary *field_attrs(const nk_focus_info_t *fi)
+{
+    return @{ NSFontAttributeName: font_of(fi->font_file, fi->font_size), NSForegroundColorAttributeName: color_of(fi->color),
+              NSLigatureAttributeName: @0 };
+}
+
+/* After a native edit of a single-line field: kern the typed characters (caret kept; not while an IME
+   is composing). */
+static void field_refresh(UITextField *tf)
+{
+    if (tf.markedTextRange || tf.secureTextEntry)
+    {
+        return;
+    }
+    UITextRange *sel = tf.selectedTextRange;
+    NSInteger a = [tf offsetFromPosition:tf.beginningOfDocument toPosition:sel.start];
+    NSInteger b = [tf offsetFromPosition:tf.beginningOfDocument toPosition:sel.end];
+    NSMutableAttributedString *as = [tf.attributedText mutableCopy];
+    apply_kern(as, NSMakeRange(0, as.length));
+    tf.attributedText = as;
+    UITextPosition *p0 = [tf positionFromPosition:tf.beginningOfDocument offset:a];
+    UITextPosition *p1 = [tf positionFromPosition:tf.beginningOfDocument offset:b];
+    if (p0 && p1)
+    {
+        tf.selectedTextRange = [tf textRangeFromPosition:p0 toPosition:p1];
+    }
+}
+
+static NSAttributedString *kerned(NSString *text, NSDictionary *attrs)
+{
+    NSMutableAttributedString *as = [[NSMutableAttributedString alloc] initWithString:text attributes:attrs];
+    apply_kern(as, NSMakeRange(0, as.length));
+    return as;
+}
+
+static NSMutableParagraphStyle *para_style(const nk_focus_info_t *fi)
+{
     NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
     ps.minimumLineHeight = fi->line_height;
     ps.maximumLineHeight = fi->line_height;
-    CGFloat off = (fi->line_height - font.lineHeight) * 0.25;
-    return @{ NSFontAttributeName: font, NSForegroundColorAttributeName: color_of(fi->color),
-              NSParagraphStyleAttributeName: ps, NSBaselineOffsetAttributeName: @(off) };
+    ps.lineBreakMode = NSLineBreakByWordWrapping;
+    return ps;
+}
+
+/* How far UIKit's first baseline sits below nanokit's (px; the glyphs must move up by this). UIKit puts
+   the slack of a fixed-height line above the glyphs, nanokit splits it evenly. It is the same for
+   every line, so the editor applies it once as a negative top text inset. */
+static CGFloat baseline_shift(const nk_focus_info_t *fi)
+{
+    return uikit_baseline(font_of(fi->font_file, fi->font_size), para_style(fi)) - fi->baseline;
+}
+
+/* Text attributes matching nanokit: its font file, colour, letter-spacing and fixed line height.
+   Kerning and ligatures off: nanokit does no OpenType shaping. */
+static NSDictionary *text_attrs(const nk_focus_info_t *fi)
+{
+    return @{ NSFontAttributeName: font_of(fi->font_file, fi->font_size),
+              NSForegroundColorAttributeName: color_of(fi->color),
+              NSParagraphStyleAttributeName: para_style(fi),
+              NSKernAttributeName: @(fi->letter_spacing), NSLigatureAttributeName: @0 };
 }
 
 static NSString *nsstr(const char *s, size_t len)
@@ -178,22 +337,43 @@ static bool native_return(void)
     return prevented;
 }
 
+/* The editor's frame. A textarea covers its padding box (its inset reproduces the padding). A text
+   field covers the content box, moved so UITextField's vertically centred line has nanokit's baseline. */
+static CGRect frame_for(const nk_focus_info_t *fi)
+{
+    if (fi->kind == NK_FIELD_TEXTAREA)
+    {
+        return CGRectMake(fi->content.x - fi->pad_l, fi->content.y - fi->pad_t,
+                          fi->content.w + fi->pad_l + fi->pad_r, fi->content.h + fi->pad_t + fi->pad_b);
+    }
+    UIFont *font = font_of(fi->font_file, fi->font_size);
+    CGFloat actual = (fi->content.h - font.lineHeight) * 0.5 + font.ascender;
+    return CGRectMake(fi->content.x, fi->content.y + (fi->baseline - actual), fi->content.w, fi->content.h);
+}
+
 static void create_editor(const nk_focus_info_t *fi, UIView *host)
 {
     NSString *text = nsstr(fi->value, fi->len);
+    kern_setup(fi);
     NSDictionary *attrs = text_attrs(fi);
     if (fi->kind == NK_FIELD_TEXTAREA)
     {
         UITextView *tv = [[UITextView alloc] initWithFrame:CGRectZero];
         tv.backgroundColor = UIColor.clearColor;
-        tv.textContainerInset = UIEdgeInsetsZero;
+        /* The view covers the padding box and insets its text by the padding, so the text scrolls under
+           it exactly as nanokit's does. */
+        tv.textContainerInset = UIEdgeInsetsMake(fi->pad_t - baseline_shift(fi), fi->pad_l, fi->pad_b + baseline_shift(fi), fi->pad_r);
         tv.textContainer.lineFragmentPadding = 0;
         tv.autocapitalizationType = UITextAutocapitalizationTypeSentences;
         tv.typingAttributes = attrs;
-        tv.attributedText = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+        tv.attributedText = kerned(text, attrs);
         tv.tintColor = color_of(fi->color);
         tv.delegate = g_delegate;
         tv.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        tv.showsVerticalScrollIndicator = NO;
+        tv.scrollsToTop = NO;
+        tv.layer.masksToBounds = YES;
+        g_scroll_set = NO;
         g_view = tv;
     }
     else
@@ -201,7 +381,9 @@ static void create_editor(const nk_focus_info_t *fi, UIView *host)
         UITextField *tf = [[UITextField alloc] initWithFrame:CGRectZero];
         tf.backgroundColor = UIColor.clearColor;
         tf.borderStyle = UITextBorderStyleNone;
-        tf.font = attrs[NSFontAttributeName];
+        tf.defaultTextAttributes = @{ NSFontAttributeName: attrs[NSFontAttributeName],
+                                     NSForegroundColorAttributeName: color_of(fi->color),
+                                     NSKernAttributeName: attrs[NSKernAttributeName] };
         tf.textColor = color_of(fi->color);
         tf.tintColor = color_of(fi->color);
         tf.secureTextEntry = fi->kind == NK_FIELD_PASSWORD;
@@ -210,10 +392,24 @@ static void create_editor(const nk_focus_info_t *fi, UIView *host)
             tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
             tf.autocorrectionType = UITextAutocorrectionTypeNo;
         }
-        tf.text = text;
+        tf.attributedText = kerned(text, field_attrs(fi));
         tf.delegate = g_delegate;
         [tf addTarget:g_delegate action:@selector(fieldChanged:) forControlEvents:UIControlEventEditingChanged];
         g_field = tf;
+    }
+    /* Start with nanokit's selection (the press placed the caret), not UIKit's default at the end. */
+    NSUInteger ua = nsstr(fi->value, fi->caret < fi->len ? fi->caret : fi->len).length;
+    NSUInteger ub = nsstr(fi->value, fi->anchor < fi->len ? fi->anchor : fi->len).length;
+    NSUInteger lo = ua < ub ? ua : ub, hi = ua < ub ? ub : ua;
+    if (g_view)
+    {
+        g_view.selectedRange = NSMakeRange(lo, hi - lo);
+    }
+    else
+    {
+        UITextPosition *p0 = [g_field positionFromPosition:g_field.beginningOfDocument offset:(NSInteger)lo];
+        UITextPosition *p1 = [g_field positionFromPosition:g_field.beginningOfDocument offset:(NSInteger)hi];
+        if (p0 && p1) { g_field.selectedTextRange = [g_field textRangeFromPosition:p0 toPosition:p1]; }
     }
     g_kind = fi->kind;
     g_version = fi->version;
@@ -225,6 +421,7 @@ static void create_editor(const nk_focus_info_t *fi, UIView *host)
 
 - (void)fieldChanged:(UITextField *)tf
 {
+    field_refresh(tf);
     native_changed(tf.text);
 }
 
@@ -241,12 +438,21 @@ static void create_editor(const nk_focus_info_t *fi, UIView *host)
 
 - (void)textViewDidChange:(UITextView *)tv
 {
+    /* Kern what was just typed or pasted (range noted in shouldChangeTextInRange). */
+    if (!tv.markedTextRange)
+    {
+        NSRange r = NSMakeRange(g_edit_loc, g_edit_len);
+        if (r.location > tv.textStorage.length) { r = NSMakeRange(0, tv.textStorage.length); }
+        apply_kern(tv.textStorage, r);
+    }
     native_changed(tv.text);
 }
 
 - (BOOL)textView:(UITextView *)tv shouldChangeTextInRange:(NSRange)r replacementText:(NSString *)t
 {
-    (void)tv; (void)r;
+    (void)tv;
+    g_edit_loc = r.location;
+    g_edit_len = t.length;
     if ([t isEqualToString:@"\n"])
     {
         return !native_return();
@@ -319,7 +525,7 @@ void nk_text_ios_sync(void)
         create_editor(&fi, host);
     }
     UIView *v = g_field ? (UIView *)g_field : (UIView *)g_view;
-    CGRect r = CGRectMake(fi.content.x, fi.content.y, fi.content.w, fi.content.h);
+    CGRect r = frame_for(&fi);
     if (!CGRectEqualToRect(v.frame, r))
     {
         v.frame = r;
@@ -328,9 +534,16 @@ void nk_text_ios_sync(void)
     {
         /* JS wrote the value: show it (the caret goes to the end, as in browsers). */
         NSString *text = nsstr(fi.value, fi.len);
-        if (g_field) { g_field.text = text; }
-        else { g_view.attributedText = [[NSAttributedString alloc] initWithString:text attributes:text_attrs(&fi)]; }
+        if (g_field) { g_field.attributedText = kerned(text, field_attrs(&fi)); }
+        else { g_view.attributedText = kerned(text, text_attrs(&fi)); }
         g_version = fi.version;
+    }
+    if (g_view && !g_scroll_set)
+    {
+        /* Start where nanokit's text was scrolled to (it keeps the caret in view from here on). */
+        [g_view layoutIfNeeded];
+        g_view.contentOffset = CGPointMake(0, fi.scroll_y);
+        g_scroll_set = YES;
     }
     if (!v.isFirstResponder)
     {

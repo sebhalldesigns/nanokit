@@ -362,6 +362,27 @@ static int font_id(nk_node_t el)
     }
 }
 
+/* Resource name of the bundled font a NanoVG id belongs to, or NULL. */
+static const char *font_file_of(int id)
+{
+    static const char *const FILES[FAM_ICON][WGT_COUNT] =
+    {
+        { "Inter-Light.ttf", "Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf" },
+        { "InterDisplay-Light.ttf", "InterDisplay-Regular.ttf", "InterDisplay-Medium.ttf", "InterDisplay-SemiBold.ttf", "InterDisplay-Bold.ttf" },
+    };
+    for (int f = 0; f < FAM_ICON; f++)
+    {
+        for (int w = 0; w < WGT_COUNT; w++)
+        {
+            if (g_font[f][w] == id)
+            {
+                return FILES[f][w];
+            }
+        }
+    }
+    return NULL;
+}
+
 static float letter_spacing_px(nk_node_t el)
 {
     const nk_css_value_t *v = &g_style[el].v[NK_PROP_LETTER_SPACING];
@@ -1472,6 +1493,11 @@ bool nk_pointer_up(float x, float y)
     if (g_native_edit && !g_touch && pressed != NK_NODE_NONE && pressed == at)
     {
         focus_set(is_field(at) ? at : NK_NODE_NONE);
+        if (g_focus != NK_NODE_NONE && g_focus == at)
+        {
+            /* The native editor starts with this caret, as a browser's does (not at the end). */
+            field_pointer(x, y, false);
+        }
     }
     bool changed = set_state(at, NK_NODE_NONE);
     if (down != NK_NODE_NONE && down == up && g_action_fn)
@@ -2000,6 +2026,20 @@ bool nk_focus_info(nk_focus_info_t *out)
     out->len = f->len;
     out->version = f->ver;
     out->placeholder = nk_dom_attr(&g_dom, g_focus, "placeholder");
+    out->font_file = font_file_of(v.font);
+    out->letter_spacing = v.spacing;
+    nvgFontFaceId(g_vg, v.font);
+    nvgFontSize(g_vg, v.size);
+    float asc, desc, lineh;
+    nvgTextMetrics(g_vg, &asc, &desc, &lineh);
+    /* Same placement as edit_paint: an input centres its line, a textarea starts at the top. */
+    float top = f->multiline ? 0.0f : (v.h - v.lh) * 0.5f;
+    out->baseline = top + (v.lh - lineh) * 0.5f + asc;
+    out->pad_l = v.pl; out->pad_t = v.pt; out->pad_r = v.pr; out->pad_b = v.pb;
+    out->scroll_x = f->sx;
+    out->scroll_y = f->sy;
+    out->caret = f->caret;
+    out->anchor = f->anchor;
     return true;
 }
 

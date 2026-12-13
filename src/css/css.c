@@ -1333,6 +1333,16 @@ static css_res_t css_font_family(const char *v, size_t vn, nk_decl_t *tmp, uint3
             kw = NK_KW_FAMILY_TEXT;
             found = true;
         }
+        else if (strcmp(name, "phosphor") == 0 || strcmp(name, "phosphor light") == 0 || strcmp(name, "phosphor-light") == 0)
+        {
+            kw = NK_KW_FAMILY_ICON;
+            found = true;
+        }
+        else if (strcmp(name, "phosphor fill") == 0 || strcmp(name, "phosphor-fill") == 0)
+        {
+            kw = NK_KW_FAMILY_ICON_FILL;
+            found = true;
+        }
         else if (strcmp(name, "inter") == 0)
         {
             found = true;

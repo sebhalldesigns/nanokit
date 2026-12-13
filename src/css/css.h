@@ -91,7 +91,8 @@ typedef enum
     NK_KW_DRAG, NK_KW_NO_DRAG,
     NK_KW_ICON_MIN, NK_KW_ICON_MAX, NK_KW_ICON_RESTORE, NK_KW_ICON_CLOSE,
     NK_KW_FAMILY_AUTO, NK_KW_FAMILY_TEXT, NK_KW_FAMILY_DISPLAY,  /* font-family: Inter (auto cut) | Inter Text | Inter Display */
-    NK_KW_CLIP, NK_KW_ELLIPSIS, NK_KW_CLAMP_NONE
+    NK_KW_CLIP, NK_KW_ELLIPSIS, NK_KW_CLAMP_NONE,
+    NK_KW_FAMILY_ICON, NK_KW_FAMILY_ICON_FILL  /* font-family: Phosphor | Phosphor Fill */
 } nk_kw_t;
 
 typedef struct

@@ -73,7 +73,7 @@ static const nk_resource_t *g_res;
 static size_t g_res_count;
 static NVGcontext *g_vg;
 /* Bundled fonts: [family][weight 300 400 500 600 700]; -1 = not loaded (nearest weight is used). */
-enum { FAM_TEXT, FAM_DISPLAY, FAM_COUNT };
+enum { FAM_TEXT, FAM_DISPLAY, FAM_ICON, FAM_ICON_FILL, FAM_COUNT };
 enum { WGT_COUNT = 5 };
 static int g_font[FAM_COUNT][WGT_COUNT];
 
@@ -331,12 +331,16 @@ static int font_id(nk_node_t el)
 {
     int kw = g_style[el].v[NK_PROP_FONT_FAMILY].kw;
     int fam = FAM_TEXT;
-    if (kw == NK_KW_FAMILY_DISPLAY || (kw != NK_KW_FAMILY_TEXT && font_px(el) >= DISPLAY_MIN_PX))
+    if (kw == NK_KW_FAMILY_ICON || kw == NK_KW_FAMILY_ICON_FILL)
+    {
+        fam = (kw == NK_KW_FAMILY_ICON) ? FAM_ICON : FAM_ICON_FILL;
+    }
+    else if (kw == NK_KW_FAMILY_DISPLAY || (kw != NK_KW_FAMILY_TEXT && font_px(el) >= DISPLAY_MIN_PX))
     {
         fam = FAM_DISPLAY;
     }
     int w = weight_index(el);
-    for (; fam >= FAM_TEXT; fam--)
+    for (;;)
     {
         for (int d = 0; d < WGT_COUNT; d++)
         {
@@ -349,8 +353,12 @@ static int font_id(nk_node_t el)
                 return g_font[fam][w + d];
             }
         }
+        if (fam == FAM_TEXT)
+        {
+            return -1;
+        }
+        fam = FAM_TEXT;
     }
-    return -1;
 }
 
 static float letter_spacing_px(nk_node_t el)
@@ -488,6 +496,76 @@ static box_t *new_box(YGNodeRef y, nk_node_t owner)
     return b;
 }
 
+/* Phosphor icons by name: the sorted `name codepoint` lines of the embedded icons.txt, parsed
+   once into (offset, length, codepoint) triples. The weight (Light/Fill) comes from the family. */
+extern const nk_resource_t nk_icon_res[];
+extern const size_t nk_icon_res_count;
+
+#define ICON_MAX 2048
+static struct { uint32_t off; uint8_t len; uint16_t cp; } g_icons[ICON_MAX];
+static const char *g_icon_txt;
+static int g_nicons = -1;
+
+static void icons_load(void)
+{
+    g_nicons = 0;
+    for (size_t i = 0; i < nk_icon_res_count; i++)
+    {
+        if (strcmp(nk_icon_res[i].name, "icons.txt") != 0) { continue; }
+        const char *p = (const char *)nk_icon_res[i].data, *end = p + nk_icon_res[i].size;
+        g_icon_txt = p;
+        while (p < end && g_nicons < ICON_MAX)
+        {
+            const char *sp = p;
+            while (p < end && *p != ' ' && *p != '\n') { p++; }
+            if (p >= end || *p != ' ') { break; }
+            int len = (int)(p - sp);
+            uint32_t cp = 0;
+            for (p++; p < end && *p != '\n' && *p != '\r'; p++)
+            {
+                cp = cp * 16 + (uint32_t)((*p <= '9') ? *p - '0' : *p - 'a' + 10);
+            }
+            while (p < end && (*p == '\n' || *p == '\r')) { p++; }
+            g_icons[g_nicons].off = (uint32_t)(sp - g_icon_txt);
+            g_icons[g_nicons].len = (uint8_t)len;
+            g_icons[g_nicons].cp = (uint16_t)cp;
+            g_nicons++;
+        }
+    }
+}
+
+static int icon_lookup(const char *name, size_t n)
+{
+    int lo = 0, hi = g_nicons - 1;
+    while (lo <= hi)
+    {
+        int mid = (lo + hi) / 2;
+        size_t ml = g_icons[mid].len;
+        int c = memcmp(name, g_icon_txt + g_icons[mid].off, n < ml ? n : ml);
+        if (c == 0) { c = (n > ml) - (n < ml); }
+        if (c == 0) { return g_icons[mid].cp; }
+        if (c < 0) { hi = mid - 1; } else { lo = mid + 1; }
+    }
+    return -1;
+}
+
+/* An icon-family run that is exactly an icon name (`caret-right`, or the web font's ligature
+   spelling `caret-right-light` / `caret-right-fill`) becomes its glyph. Anything else is left
+   as is (and draws nothing: the icon fonts have no letters). Returns the new end. */
+static uint32_t icon_substitute(uint32_t start, uint32_t end)
+{
+    if (g_nicons < 0) { icons_load(); }
+    size_t n = end - start;
+    int cp = icon_lookup(&g_text[start], n);
+    if (cp < 0 && n > 6 && !memcmp(&g_text[end - 6], "-light", 6)) { cp = icon_lookup(&g_text[start], n - 6); }
+    if (cp < 0 && n > 5 && !memcmp(&g_text[end - 5], "-fill", 5)) { cp = icon_lookup(&g_text[start], n - 5); }
+    if (cp < 0 || start + 4 >= TEXT_POOL) { return end; }
+    g_text[start] = (char)(0xE0 | (cp >> 12));
+    g_text[start + 1] = (char)(0x80 | ((cp >> 6) & 63));
+    g_text[start + 2] = (char)(0x80 | (cp & 63));
+    return start + 3;
+}
+
 static void emit_text_leaf(YGNodeRef parent, nk_node_t el, nk_node_t first, nk_node_t last_excl)
 {
     /* A run that is exactly one span (plus blank text) takes the span's style. */
@@ -512,6 +590,11 @@ static void emit_text_leaf(YGNodeRef parent, nk_node_t el, nk_node_t first, nk_n
     {
         g_text_used = start;
         return;
+    }
+    int fam = g_style[el].v[NK_PROP_FONT_FAMILY].kw;
+    if (fam == NK_KW_FAMILY_ICON || fam == NK_KW_FAMILY_ICON_FILL)
+    {
+        end = icon_substitute(start, end);
     }
     g_text[end] = '\0';
     g_text_used = end + 1;
@@ -1022,18 +1105,31 @@ bool nk_init(NVGcontext *vg, const char *font_regular, const char *font_bold)
     if (!font_regular)
     {
         /* Built-in Inter (compiled into the library); the data outlives the context. */
-        static const char *const FILES[FAM_COUNT][WGT_COUNT] =
+        static const char *const FILES[FAM_ICON][WGT_COUNT] =
         {
             { "Inter-Light.ttf", "Inter-Regular.ttf", "Inter-Medium.ttf", "Inter-SemiBold.ttf", "Inter-Bold.ttf" },
             { "InterDisplay-Light.ttf", "InterDisplay-Regular.ttf", "InterDisplay-Medium.ttf", "InterDisplay-SemiBold.ttf", "InterDisplay-Bold.ttf" },
         };
-        for (int f = 0; f < FAM_COUNT; f++)
+        memset(g_font, -1, sizeof g_font);
+        for (int f = 0; f < FAM_ICON; f++)
         {
             for (int w = 0; w < WGT_COUNT; w++)
             {
                 size_t n = 0;
                 const unsigned char *d = builtin_font(FILES[f][w], &n);
                 g_font[f][w] = d ? nvgCreateFontMem(vg, FILES[f][w], (unsigned char *)d, (int)n, 0) : -1;
+            }
+        }
+        /* Icon fonts have one weight; font_id() maps every font-weight to it. */
+        static const char *const ICONS[2] = { "Phosphor-Light.ttf", "Phosphor-Fill.ttf" };
+        for (int f = 0; f < 2; f++)
+        {
+            for (size_t i = 0; i < nk_icon_res_count; i++)
+            {
+                if (!strcmp(nk_icon_res[i].name, ICONS[f]))
+                {
+                    g_font[FAM_ICON + f][1] = nvgCreateFontMem(vg, ICONS[f], (unsigned char *)nk_icon_res[i].data, (int)nk_icon_res[i].size, 0);
+                }
             }
         }
     }

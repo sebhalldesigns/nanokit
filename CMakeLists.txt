@@ -58,6 +58,8 @@ set_target_properties(nanokit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 
 # Built-in font (Inter): compiled into the library, no runtime file access.
 nk_embed_resources(nanokit NAME nk_font_res DIR ${NANOKIT_DIR}/thirdparty/inter)
+# Phosphor icon fonts (Light, Fill) and their name table.
+nk_embed_resources(nanokit NAME nk_icon_res DIR ${NANOKIT_DIR}/thirdparty/phosphor)
 
 # Generic desktop host: provides main() and drives the app's nk_app_def_t (see nk_app.h).
 if(WIN32)

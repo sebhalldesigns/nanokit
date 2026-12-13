@@ -26,5 +26,18 @@ Rule: everything here must render the same in a real browser. Anything not liste
 - Units: `px`, `%`, `rem`, `em`, unitless numbers (flex, line-height), `auto`. Colours: `#rgb #rrggbb #rrggbbaa rgb() rgba()` and a few names. `var()`/custom properties: planned, not v0.
 - Built-in UA stylesheet gives `button` default padding/border/background/hover; page CSS overrides it.
 
+## Icons (Phosphor)
+Phosphor Light and Phosphor Fill (MIT) are bundled as two more font families, `font-family: "Phosphor"` (Light; also `"Phosphor Light"`) and `"Phosphor Fill"`. An element whose text is exactly an icon name draws that icon at its `font-size` in its `color`:
+```css
+.ph{font-family:"Phosphor";font-size:20px;line-height:1}      /* Light */
+.ph-fill{font-family:"Phosphor Fill"}
+```
+```html
+<span class="ph">caret-right</span>   <div class="ph ph-fill">heart</div>   <span class="ph">&#xe13a;</span>
+```
+- Names are Phosphor's (phosphoricons.com), e.g. `house`, `caret-right`, `magnifying-glass`, `dots-three`. The web fonts also accept the ligature spelling with the weight suffix (`caret-right-light`, `heart-fill`); nanokit accepts both, so markup written with the suffix renders the same in a browser that loads the Phosphor web fonts. A raw character reference (`&#xe13a;`) works too. The glyph box is 1em square: set `line-height:1` and a `font-size` equal to the icon size. Any `font-weight` maps to the one weight.
+- The name has to be the whole text of the element (surrounding blanks are ignored); extra words make it ordinary text, which draws nothing in the icon fonts. An unknown name draws nothing.
+- Only a curated set (~370 icons, ~190 KB) is bundled, not all 1530 (~860 KB): `tools/fonts/icons-list.txt`. To add icons, append their names and run `tools/fonts/build_icons.py` (see its header; it takes a checkout of phosphor-icons/web v2.1.2 and rewrites `thirdparty/phosphor/`). The same markup in a browser needs the full web fonts.
+
 ## JS
 QuickJS-ng on desktop, browser on web. App code uses only: `getElementById, querySelector(All), textContent, classList, style, attributes, addEventListener`, text fields (`value`, `focus()`, `blur()`, `document.activeElement`, events `input change focus blur keydown`), tree building (`createElement, appendChild, insertBefore, removeChild, remove, children, firstElementChild, innerHTML =`), `scrollTop/scrollLeft` and a thin `nanokit.call()` bridge. Full list in [app-guide.md](app-guide.md).

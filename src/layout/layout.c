@@ -25,6 +25,7 @@
 #include <style/style.h>
 #include <layout/layout.h>
 #include <js/js.h>
+#include <canvas/canvas2d.h>
 
 #include <yoga/Yoga.h>
 
@@ -523,6 +524,8 @@ static void paint_box(YGNodeRef y, float ox, float oy)
                 nvgFill(g_vg);
             }
         }
+        /* Canvas2D commands recorded by page scripts (see canvas2d.c), drawn over the host image. */
+        nk_c2d_paint(g_vg, g_font_regular, b->owner, x + bl, yy + bt, w - bl - br, h - bt - bb);
     }
 
     const nk_css_value_t *ic = &s->v[NK_PROP_NK_ICON];
@@ -638,6 +641,7 @@ bool nk_load_html(const char *html, size_t len)
 {
     reset_tree();
     g_ncanvas = 0;
+    nk_c2d_reset();
     nk_js_page_reset();
     g_sheet.rule_count = g_base.rules;
     g_sheet.selector_count = g_base.sels;
@@ -752,24 +756,44 @@ bool nk_pointer_move(float x, float y)
     return nk_js_pointer_move(n, x, y) | changed;
 }
 
-bool nk_pointer_down(float x, float y)
+bool nk_pointer_down_button(float x, float y, int button)
 {
     nk_node_t n = element_at(x, y);
     bool changed = set_state(n, n);
-    return nk_js_pointer_down(n, x, y) | changed;
+    return nk_js_pointer_down(n, x, y, button) | changed;
 }
 
-bool nk_pointer_up(float x, float y)
+bool nk_pointer_down(float x, float y)
+{
+    return nk_pointer_down_button(x, y, 0);
+}
+
+bool nk_pointer_up_button(float x, float y, int button)
 {
     nk_node_t down = action_node(g_active);
     nk_node_t up = action_node(element_at(x, y));
     nk_node_t pressed = g_active, at = element_at(x, y);
     bool changed = set_state(at, NK_NODE_NONE);
-    if (down != NK_NODE_NONE && down == up && g_action_fn)
+    if (button == 0 && down != NK_NODE_NONE && down == up && g_action_fn)
     {
         g_action_fn(nk_dom_attr(&g_dom, down, "data-action"), g_action_user);
     }
-    return nk_js_pointer_up(pressed, at, x, y) | changed;
+    return nk_js_pointer_up(pressed, at, x, y, button) | changed;
+}
+
+bool nk_pointer_up(float x, float y)
+{
+    return nk_pointer_up_button(x, y, 0);
+}
+
+bool nk_wheel(float x, float y, float dy)
+{
+    return nk_js_wheel(element_at(x, y), x, y, dy);
+}
+
+bool nk_key(const char *key, bool down)
+{
+    return nk_js_key(key, down);
 }
 
 bool nk_pointer_leave(void)
@@ -784,9 +808,11 @@ nk_dom_t *nk_layout_dom(void)
 
 bool nk_layout_refresh(void)
 {
+    /* Canvas2D drawing needs a repaint but no restyle. */
+    bool canvas = nk_c2d_take_dirty();
     if (!nk_js_take_dirty())
     {
-        return false;
+        return canvas;
     }
     restyle();
     return true;
@@ -841,9 +867,8 @@ static nk_node_t canvas_by_id(const char *id)
     return NK_NODE_NONE;
 }
 
-bool nk_canvas_rect(const char *id, nk_rect_t *out)
+bool nk_node_rect(nk_node_t n, float out[4])
 {
-    nk_node_t n = canvas_by_id(id);
     box_t *b = n == NK_NODE_NONE ? NULL : box_of_node(n);
     if (!b)
     {
@@ -856,10 +881,21 @@ bool nk_canvas_rect(const char *id, nk_rect_t *out)
         y += YGNodeLayoutGetTop(q);
     }
     float bl = YGNodeLayoutGetBorder(b->y, YGEdgeLeft), bt = YGNodeLayoutGetBorder(b->y, YGEdgeTop);
-    out->x = x + bl;
-    out->y = y + bt;
-    out->w = YGNodeLayoutGetWidth(b->y) - bl - YGNodeLayoutGetBorder(b->y, YGEdgeRight);
-    out->h = YGNodeLayoutGetHeight(b->y) - bt - YGNodeLayoutGetBorder(b->y, YGEdgeBottom);
+    out[0] = x + bl;
+    out[1] = y + bt;
+    out[2] = YGNodeLayoutGetWidth(b->y) - bl - YGNodeLayoutGetBorder(b->y, YGEdgeRight);
+    out[3] = YGNodeLayoutGetHeight(b->y) - bt - YGNodeLayoutGetBorder(b->y, YGEdgeBottom);
+    return true;
+}
+
+bool nk_canvas_rect(const char *id, nk_rect_t *out)
+{
+    float r[4];
+    if (!nk_node_rect(canvas_by_id(id), r))
+    {
+        return false;
+    }
+    out->x = r[0]; out->y = r[1]; out->w = r[2]; out->h = r[3];
     return true;
 }
 
@@ -944,6 +980,9 @@ void nk_paint(void)
 {
     if (g_root)
     {
+        /* Scripts draw canvases and handle resize here, after layout and before the paint. */
+        nk_js_frame(g_vw, g_vh);
+        nk_c2d_take_dirty();
         paint_box(g_root, 0, 0);
     }
 }

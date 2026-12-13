@@ -17,6 +17,7 @@
 
 #include <nanokit.h>
 #include <js/js.h>
+#include <canvas/canvas2d.h>
 #include <layout/layout.h>
 #include <css/css.h>
 #include <style/style.h>
@@ -37,7 +38,7 @@
 #define JS_HEAP_LIMIT   (32u * 1024u * 1024u)
 #define JS_STACK_LIMIT  (512u * 1024u)
 
-enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_COUNT };
+enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_WHEEL, EV_KEYDOWN, EV_KEYUP, EV_COUNT };
 
 /* The DOM-facing half of the environment is JS on top of a few id-based natives (`__nk`).
    Elements are wrapper objects around a node index, cached so === works. The text is
@@ -46,7 +47,7 @@ enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_COUNT };
 static const char prelude[] = JS_SRC(
 (function(){
 const N = __nk;
-const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click'];
+const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click', 'wheel', 'keydown', 'keyup'];
 const STYLE_PROPS = ['display','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','lineHeight','textAlign'];
 let els = [];
 let subs = new Map();
@@ -92,6 +93,17 @@ class Element {
   hasAttribute(n) { return this.getAttribute(n) !== null; }
   querySelector(s) { return wrap(N.query(String(s), false, this._id)); }
   querySelectorAll(s) { return N.query(String(s), true, this._id).map(wrap); }
+  get clientWidth() { const r = N.rect(this._id); return r ? r[2] : 0; }
+  get clientHeight() { const r = N.rect(this._id); return r ? r[3] : 0; }
+  get width() { return Math.round(this.clientWidth); }
+  set width(v) { }
+  get height() { return Math.round(this.clientHeight); }
+  set height(v) { }
+  getBoundingClientRect() { const r = N.rect(this._id) || [0, 0, 0, 0]; return { x: r[0], y: r[1], left: r[0], top: r[1], width: r[2], height: r[3], right: r[0] + r[2], bottom: r[1] + r[3] }; }
+  getContext(k) { if (this.tagName !== 'CANVAS' || k !== '2d') return null; return this._cx || (this._cx = new Ctx2D(this)); }
+  setPointerCapture() { }
+  releasePointerCapture() { }
+  focus() { }
   addEventListener(t, f) {
     const i = TYPES.indexOf(t);
     if (i < 0 || typeof f !== 'function') return;
@@ -102,9 +114,76 @@ class Element {
   removeEventListener(t, f) { const a = this._l && this._l[t]; const i = a ? a.indexOf(f) : -1; if (i >= 0) a.splice(i, 1); }
 }
 
+const NAMED = { black: [0, 0, 0, 255], white: [255, 255, 255, 255], red: [255, 0, 0, 255], green: [0, 128, 0, 255], blue: [0, 0, 255, 255], gray: [128, 128, 128, 255], grey: [128, 128, 128, 255], orange: [255, 165, 0, 255], yellow: [255, 255, 0, 255], transparent: [0, 0, 0, 0] };
+const color = (c) => {
+  c = String(c).trim().toLowerCase();
+  if (NAMED[c]) return NAMED[c];
+  if (c[0] === '#') {
+    let h = c.slice(1);
+    if (h.length < 5) h = h.split('').map((x) => x + x).join('');
+    const v = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+    v.push(h.length >= 8 ? parseInt(h.slice(6, 8), 16) : 255);
+    return v;
+  }
+  const m = c.match(/[0-9.]+/g);
+  if (m && m.length >= 3) return [+m[0], +m[1], +m[2], m.length > 3 ? Math.round(+m[3] * 255) : 255];
+  return [0, 0, 0, 255];
+};
+const HAL = { left: 1, start: 1, center: 2, right: 4, end: 4 };
+const VAL = { top: 8, hanging: 8, middle: 16, bottom: 32, alphabetic: 64, ideographic: 64 };
+
+class Ctx2D {
+  constructor(el) { this.canvas = el; this._i = el._id; this._fs = '#000000'; this._ss = '#000000'; this._lw = 1; this._font = '10px sans-serif'; this._ta = 'start'; this._tb = 'alphabetic'; this._ga = 1; this.lineCap = 'butt'; this.lineJoin = 'miter'; }
+  _r(op, a, s) { N.c2d(this._i, op, a, s); }
+  get fillStyle() { return this._fs; }
+  set fillStyle(v) { this._fs = v; this._r(18, color(v)); }
+  get strokeStyle() { return this._ss; }
+  set strokeStyle(v) { this._ss = v; this._r(19, color(v)); }
+  get lineWidth() { return this._lw; }
+  set lineWidth(v) { this._lw = +v; this._r(20, [+v]); }
+  get globalAlpha() { return this._ga; }
+  set globalAlpha(v) { this._ga = +v; this._r(22, [+v]); }
+  get font() { return this._font; }
+  set font(v) { this._font = String(v); const m = this._font.match(/[0-9.]+px/); this._r(21, [m ? parseFloat(m[0]) : 10]); }
+  get textAlign() { return this._ta; }
+  set textAlign(v) { this._ta = v; this._r(23, [(HAL[v] || 1) | (VAL[this._tb] || 64)]); }
+  get textBaseline() { return this._tb; }
+  set textBaseline(v) { this._tb = v; this._r(23, [(HAL[this._ta] || 1) | (VAL[v] || 64)]); }
+  save() { this._r(1, []); }
+  restore() { this._r(2, []); }
+  translate(x, y) { this._r(3, [x, y]); }
+  scale(x, y) { this._r(4, [x, y]); }
+  rotate(a) { this._r(5, [a]); }
+  setTransform(a, b, c, d, e, f) { this._r(6, [a, b, c, d, e, f]); }
+  resetTransform() { this._r(6, [1, 0, 0, 1, 0, 0]); }
+  beginPath() { this._r(7, []); }
+  closePath() { this._r(8, []); }
+  moveTo(x, y) { this._r(9, [x, y]); }
+  lineTo(x, y) { this._r(10, [x, y]); }
+  arc(x, y, r, a0, a1, ccw) { this._r(11, [x, y, r, a0, a1, ccw ? 1 : 0]); }
+  rect(x, y, w, h) { this._r(12, [x, y, w, h]); }
+  stroke() { this._r(13, []); }
+  fill() { this._r(14, []); }
+  fillRect(x, y, w, h) { this._r(15, [x, y, w, h]); }
+  strokeRect(x, y, w, h) { this._r(16, [x, y, w, h]); }
+  clearRect(x, y, w, h) { const r = N.rect(this._i); if (!r || (x <= 0 && y <= 0 && w >= r[2] && h >= r[3])) this._r(0, []); }
+  fillText(t, x, y) { this._r(17, [x, y], String(t)); }
+  strokeText(t, x, y) { this._r(17, [x, y], String(t)); }
+  measureText(t) { const m = this._font.match(/[0-9.]+px/); return { width: String(t).length * (m ? parseFloat(m[0]) : 10) * 0.56 }; }
+  setLineDash() { }
+  getLineDash() { return []; }
+}
+
 globalThis.document = {
   get body() { return wrap(0); },
   get documentElement() { return wrap(0); },
+  addEventListener(t, f) {
+    const i = TYPES.indexOf(t);
+    if (i < 0 || typeof f !== 'function') return;
+    N.listen(i);
+    const l = this._l || (this._l = {});
+    (l[t] || (l[t] = [])).push(f);
+  },
   getElementById(id) { return wrap(N.query('#' + id, false, 0)); },
   querySelector(s) { return wrap(N.query(String(s), false, 0)); },
   querySelectorAll(s) { return N.query(String(s), true, 0).map(wrap); },
@@ -134,10 +213,33 @@ globalThis.__emit = (ev, json) => {
   for (const f of a.slice()) { try { f(v); } catch (e) { console.error(e); } }
 };
 
-globalThis.__dispatch = (ti, id, x, y) => {
+globalThis.window = globalThis;
+globalThis.devicePixelRatio = 1;
+const raf = [];
+const rs = [];
+let lw = -1;
+let lh = -1;
+globalThis.requestAnimationFrame = (f) => { raf.push(f); N.wake(); return raf.length; };
+globalThis.addEventListener = (t, f) => { if (t === 'resize' && typeof f === 'function') rs.push(f); };
+globalThis.__frame = (w, h) => {
+  if (w !== lw || h !== lh) { lw = w; lh = h; for (const f of rs.slice()) { try { f({ type: 'resize' }); } catch (e) { console.error(e); } } }
+  const q = raf.splice(0);
+  for (const f of q) { try { f(0); } catch (e) { console.error(e); } }
+};
+
+globalThis.__dispatch = (ti, id, x, y, b, ex) => {
   const type = TYPES[ti];
+  const kb = type === 'keydown' || type === 'keyup';
+  const target = wrap(id);
+  const r = !kb && id > 0 ? N.rect(id) : null;
   let stop = false;
-  const ev = { type, target: wrap(id), clientX: x, clientY: y, button: 0, pointerType: 'mouse', stopPropagation() { stop = true; }, preventDefault() {} };
+  const ev = { type, target, clientX: x, clientY: y, offsetX: r ? x - r[0] : x, offsetY: r ? y - r[1] : y, button: type === 'pointermove' ? -1 : b, buttons: (type === 'pointerup' || b < 0) ? 0 : [1, 4, 2][b], pointerId: 1, pointerType: 'mouse', deltaY: type === 'wheel' ? ex : 0, key: kb ? ex : undefined, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, stopPropagation() { stop = true; }, preventDefault() {} };
+  if (kb) {
+    const l = document._l && document._l[type];
+    ev.currentTarget = document;
+    if (l) for (const f of l.slice()) { try { f.call(document, ev); } catch (err) { console.error(err); } }
+    return;
+  }
   for (let e = ev.target; e && !stop; e = e.parentElement) {
     const l = e._l && e._l[type];
     if (!l) continue;
@@ -165,8 +267,10 @@ typedef struct
 
 static JSRuntime *g_rt;
 static JSContext *g_ctx;
-static JSValue g_dispatch, g_emit;
+static JSValue g_dispatch, g_emit, g_frame;
 static bool g_dirty;
+static nk_node_t g_cap = NK_NODE_NONE;   /* canvas that got the press: it keeps the drag, like pointer capture */
+static int g_held = -1;                  /* button held down, or -1 */
 static bool g_listen[EV_COUNT];
 static js_command_t g_cmd[JS_MAX_COMMANDS];
 static int g_cmd_count;
@@ -315,7 +419,7 @@ static JSValue nat_query(JSContext *ctx, JSValueConst self, int argc, JSValueCon
 
 static JSValue nat_tag(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
-    static const char *const names[] = { "#root", "DIV", "P", "SPAN", "BUTTON", "STYLE", "LINK", "#text", "DIV", "SCRIPT" };
+    static const char *const names[] = { "#root", "DIV", "P", "SPAN", "BUTTON", "STYLE", "LINK", "#text", "DIV", "SCRIPT", "CANVAS" };
     nk_node_t n;
     (void)self; (void)argc;
     if (!js_id(ctx, argv[0], &n))
@@ -429,6 +533,64 @@ static JSValue nat_listen(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     return JS_UNDEFINED;
 }
 
+static JSValue nat_rect(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    float r[4];
+    (void)self; (void)argc;
+    if (!js_id(ctx, argv[0], &n) || !nk_node_rect(n, r))
+    {
+        return JS_NULL;
+    }
+    JSValue a = JS_NewArray(ctx);
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        JS_SetPropertyUint32(ctx, a, i, JS_NewFloat64(ctx, r[i]));
+    }
+    return a;
+}
+
+/* c2d(node, op, [numbers], text?): append to the canvas's command list. */
+static JSValue nat_c2d(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    int32_t op;
+    double a[6] = { 0 };
+    uint32_t len = 0;
+    (void)self;
+    if (argc < 3 || !js_id(ctx, argv[0], &n) || JS_ToInt32(ctx, &op, argv[1]))
+    {
+        return JS_UNDEFINED;
+    }
+    JSValue lv = JS_GetPropertyStr(ctx, argv[2], "length");
+    JS_ToUint32(ctx, &len, lv);
+    JS_FreeValue(ctx, lv);
+    if (len > 6)
+    {
+        len = 6;
+    }
+    for (uint32_t i = 0; i < len; i++)
+    {
+        JSValue v = JS_GetPropertyUint32(ctx, argv[2], i);
+        JS_ToFloat64(ctx, &a[i], v);
+        JS_FreeValue(ctx, v);
+    }
+    const char *str = argc > 3 && JS_IsString(argv[3]) ? JS_ToCString(ctx, argv[3]) : NULL;
+    nk_c2d_record(n, op, a, (int)len, str);
+    if (str)
+    {
+        JS_FreeCString(ctx, str);
+    }
+    return JS_UNDEFINED;
+}
+
+static JSValue nat_wake(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)ctx; (void)self; (void)argc; (void)argv;
+    nk_c2d_mark_dirty();
+    return JS_UNDEFINED;
+}
+
 static JSValue nat_log(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
     int32_t lvl = 0;
@@ -474,6 +636,7 @@ static void js_shutdown(void)
     {
         JS_FreeValue(g_ctx, g_dispatch);
         JS_FreeValue(g_ctx, g_emit);
+        JS_FreeValue(g_ctx, g_frame);
         JS_FreeContext(g_ctx);
     }
     if (g_rt)
@@ -498,19 +661,21 @@ static bool eval_src(const char *src, size_t len, const char *name)
     return ok;
 }
 
-static bool dispatch(int type, nk_node_t target, float x, float y)
+static bool dispatch(int type, nk_node_t target, float x, float y, int button, float dy, const char *key)
 {
     if (!g_ctx || !g_listen[type] || target == NK_NODE_NONE)
     {
         return false;
     }
-    JSValue a[4] = { JS_NewInt32(g_ctx, type), JS_NewInt32(g_ctx, (int32_t)target), JS_NewFloat64(g_ctx, x), JS_NewFloat64(g_ctx, y) };
-    JSValue r = JS_Call(g_ctx, g_dispatch, JS_UNDEFINED, 4, a);
+    JSValue a[6] = { JS_NewInt32(g_ctx, type), JS_NewInt32(g_ctx, (int32_t)target), JS_NewFloat64(g_ctx, x), JS_NewFloat64(g_ctx, y),
+                     JS_NewInt32(g_ctx, button), key ? JS_NewString(g_ctx, key) : JS_NewFloat64(g_ctx, dy) };
+    JSValue r = JS_Call(g_ctx, g_dispatch, JS_UNDEFINED, 6, a);
     if (JS_IsException(r))
     {
         report_exception(g_ctx);
     }
     JS_FreeValue(g_ctx, r);
+    JS_FreeValue(g_ctx, a[5]);
     run_jobs();
     return true;
 }
@@ -559,7 +724,7 @@ bool nk_js_init(void)
         { "query", nat_query, 3 }, { "tag", nat_tag, 1 }, { "parent", nat_parent, 1 },
         { "getText", nat_get_text, 1 }, { "setText", nat_set_text, 2 },
         { "getAttr", nat_get_attr, 2 }, { "setAttr", nat_set_attr, 3 },
-        { "listen", nat_listen, 1 }, { "log", nat_log, 2 }, { "call", nat_call, 2 },
+        { "listen", nat_listen, 1 }, { "rect", nat_rect, 1 }, { "c2d", nat_c2d, 4 }, { "wake", nat_wake, 0 }, { "log", nat_log, 2 }, { "call", nat_call, 2 },
     };
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue nk = JS_NewObject(g_ctx);
@@ -571,6 +736,7 @@ bool nk_js_init(void)
     bool ok = eval_src(prelude, sizeof prelude - 1, "<nanokit prelude>");
     g_dispatch = JS_GetPropertyStr(g_ctx, global, "__dispatch");
     g_emit = JS_GetPropertyStr(g_ctx, global, "__emit");
+    g_frame = JS_GetPropertyStr(g_ctx, global, "__frame");
     JS_FreeValue(g_ctx, global);
     g_dirty = false;
     if (!ok)
@@ -690,13 +856,15 @@ bool nk_js_take_dirty(void)
     return d;
 }
 
-bool nk_js_pointer_down(nk_node_t n, float x, float y)
+bool nk_js_pointer_down(nk_node_t n, float x, float y, int button)
 {
     if (!g_ctx)
     {
         return false;
     }
-    dispatch(EV_POINTERDOWN, n, x, y);
+    g_held = button;
+    g_cap = (n != NK_NODE_NONE && dom()->nodes[n].tag == NK_TAG_CANVAS) ? n : NK_NODE_NONE;
+    dispatch(EV_POINTERDOWN, n, x, y, button, 0, NULL);
     return nk_layout_refresh();
 }
 
@@ -706,21 +874,59 @@ bool nk_js_pointer_move(nk_node_t n, float x, float y)
     {
         return false;
     }
-    dispatch(EV_POINTERMOVE, n, x, y);
+    dispatch(EV_POINTERMOVE, (g_held >= 0 && g_cap != NK_NODE_NONE) ? g_cap : n, x, y, g_held, 0, NULL);
     return nk_layout_refresh();
 }
 
-bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y)
+bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y, int button)
 {
     if (!g_ctx)
     {
         return false;
     }
-    dispatch(EV_POINTERUP, at, x, y);
-    if (pressed != NK_NODE_NONE && at != NK_NODE_NONE)
+    dispatch(EV_POINTERUP, g_cap != NK_NODE_NONE ? g_cap : at, x, y, button, 0, NULL);
+    g_held = -1;
+    g_cap = NK_NODE_NONE;
+    if (button == 0 && pressed != NK_NODE_NONE && at != NK_NODE_NONE)
     {
         /* Like a browser: click goes to the nearest common ancestor of press and release targets. */
-        dispatch(EV_CLICK, common_ancestor(pressed, at), x, y);
+        dispatch(EV_CLICK, common_ancestor(pressed, at), x, y, 0, 0, NULL);
     }
     return nk_layout_refresh();
+}
+
+bool nk_js_wheel(nk_node_t n, float x, float y, float dy)
+{
+    if (!g_ctx)
+    {
+        return false;
+    }
+    dispatch(EV_WHEEL, n, x, y, 0, dy, NULL);
+    return nk_layout_refresh();
+}
+
+bool nk_js_key(const char *key, bool down)
+{
+    if (!g_ctx)
+    {
+        return false;
+    }
+    dispatch(down ? EV_KEYDOWN : EV_KEYUP, 0, 0, 0, 0, 0, key);
+    return nk_layout_refresh();
+}
+
+void nk_js_frame(float w, float h)
+{
+    if (!g_ctx || JS_IsUndefined(g_frame))
+    {
+        return;
+    }
+    JSValue a[2] = { JS_NewFloat64(g_ctx, w), JS_NewFloat64(g_ctx, h) };
+    JSValue r = JS_Call(g_ctx, g_frame, JS_UNDEFINED, 2, a);
+    if (JS_IsException(r))
+    {
+        report_exception(g_ctx);
+    }
+    JS_FreeValue(g_ctx, r);
+    run_jobs();
 }

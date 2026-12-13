@@ -67,6 +67,12 @@ bool nk_pointer_move(float x, float y);
 bool nk_pointer_down(float x, float y);
 bool nk_pointer_up(float x, float y);   /* press+release on the same data-action element fires the handler */
 bool nk_pointer_leave(void);
+/* With a button (0 left, 1 middle, 2 right). Only the left button fires data-action handlers. */
+bool nk_pointer_down_button(float x, float y, int button);
+bool nk_pointer_up_button(float x, float y, int button);
+/* Mouse wheel (dy > 0 scrolls down) and keyboard (key names as in DOM KeyboardEvent.key) go to page scripts. */
+bool nk_wheel(float x, float y, float dy);
+bool nk_key(const char *key, bool down);
 
 /* Clicking an element (or a descendant) that has a data-action="name" attribute calls this
    with "name". Hosts implement window-minimize / window-maximize / window-close etc. */

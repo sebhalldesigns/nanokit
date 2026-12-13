@@ -9,7 +9,7 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 
 ## HTML rules
 - Only `div p span button` (+ text). Use classes for everything; ids only for JS hooks.
-- No `<img>`, `<input>`, `<svg>`, `<canvas>` yet (viewport element and icons are planned; use a placeholder `div.viewport`).
+- No `<img>`, `<input>`, `<svg>` yet (`<canvas>` below) (viewport element and icons are planned; use a placeholder `div.viewport`).
 - `span` is for text styling only (colour/weight); don't give it padding, borders or backgrounds.
 
 ## CSS rules
@@ -67,3 +67,7 @@ add_subdirectory(libs/nanokit)
 nanokit_add_app(myapp UI ui ENTRY index.html SOURCES src/app.c)
 ```
 `cmake --preset win-clangcl` builds `myapp.exe` (UI embedded; flags `--page`, `--shot out.bmp [--size WxH] [--click X,Y]`); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.
+
+## Canvas2D subset (`getContext('2d')`)
+A `<canvas>` also takes plain 2D drawing from page scripts, the same code as in a browser. Calls are recorded per canvas and replayed with NanoVG, clipped to the content box, when the page paints (`src/canvas/canvas2d.c`). Supported: `beginPath moveTo lineTo arc rect closePath stroke fill fillRect strokeRect fillText save restore translate scale rotate setTransform`, `clearRect` (full-canvas clear resets the list; partial clears are ignored), and the properties `fillStyle strokeStyle lineWidth font` (size only) `textAlign textBaseline globalAlpha`. Not supported: dashes, gradients, `measureText` (rough estimate), `lineCap/lineJoin`, curves.
+Also provided for it: `canvas.clientWidth/clientHeight/width/height`, `getBoundingClientRect`, `requestAnimationFrame` (runs just before the next paint, after layout, so sizes are valid), `window.addEventListener('resize')`, pointer events with `offsetX/offsetY/button/buttons` (a press on a canvas captures the drag), `wheel` (`deltaY`) and `document` `keydown/keyup` (`key`). Headless checks: `--drag X0,Y0,X1,Y1` next to `--click`.

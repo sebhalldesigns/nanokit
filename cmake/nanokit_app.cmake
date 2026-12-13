@@ -9,6 +9,12 @@
 # The app's sources can include "<anything>" relative to the calling project's root.
 include_guard(GLOBAL)
 
+# Web: wasm linear memory is fixed, so an app with large static data (e.g. a solver's scratch) raises this
+# before nanokit_add_app(). Default 1 MiB.
+if(NOT NK_WEB_INITIAL_MEMORY)
+    set(NK_WEB_INITIAL_MEMORY 1048576)
+endif()
+
 function(nanokit_add_app target)
     cmake_parse_arguments(A "" "UI;ENTRY" "SOURCES" ${ARGN})
     if(NOT A_UI OR NOT A_SOURCES)
@@ -34,7 +40,7 @@ function(nanokit_add_app target)
         target_link_options(${target} PRIVATE
             -Oz --no-entry
             -sMODULARIZE=1 -sEXPORT_NAME=NanokitApp -sENVIRONMENT=web
-            -sNO_FILESYSTEM=1 -sMALLOC=emmalloc -sSTACK_SIZE=65536 -sINITIAL_MEMORY=1048576
+            -sNO_FILESYSTEM=1 -sMALLOC=emmalloc -sSTACK_SIZE=65536 -sINITIAL_MEMORY=${NK_WEB_INITIAL_MEMORY}
             -sEXPORTED_RUNTIME_METHODS=ccall
             -sEXPORTED_FUNCTIONS=_nk_web_app_init,_nk_web_call,_nk_web_result)
         add_custom_target(${target}_site ALL

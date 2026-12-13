@@ -11,7 +11,7 @@
 **                 nanokit_add_app: SDL3 window with page-drawn titlebar, WebGPU, live
 **                 resize, plus headless rendering.
 **                 nanokit_host [--page name.html] [--selftest out.bmp]
-**                 nanokit_host --shot out.bmp [--size WxH] [--page name.html] [--click X,Y]...
+**                 nanokit_host --shot out.bmp [--size WxH] [--page name.html] [--click X,Y] [--drag X0,Y0,X1,Y1]...
 **
 ***************************************************************/
 
@@ -233,6 +233,9 @@ static void on_action(const char *action, void *user)
 
 /* Headless: lay out and render the page offscreen (no window), save a BMP. --click simulates a
    left click at X,Y (page units) before the shot, to check JS/hover states. */
+/* End points for --drag entries (negative x = a plain click). */
+static float g_drag_x[HOST_MAX_CLICKS], g_drag_y[HOST_MAX_CLICKS];
+
 static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, const char *page, const float *cx, const float *cy, int nclick)
 {
     ULONGLONG t_start = GetTickCount64();
@@ -248,7 +251,16 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
     nk_layout((float)w, (float)h);
     for (int i = 0; i < nclick; i++)
     {
-        nk_pointer_move(cx[i], cy[i]); nk_pointer_down(cx[i], cy[i]); nk_pointer_up(cx[i], cy[i]);
+        nk_pointer_move(cx[i], cy[i]); nk_pointer_down(cx[i], cy[i]);
+        if (g_drag_x[i] >= 0)
+        {
+            for (int k = 1; k <= 8; k++)
+            {
+                nk_pointer_move(cx[i] + (g_drag_x[i] - cx[i]) * k / 8, cy[i] + (g_drag_y[i] - cy[i]) * k / 8);
+            }
+            nk_pointer_move(g_drag_x[i], g_drag_y[i]);
+        }
+        nk_pointer_up(g_drag_x[i] >= 0 ? g_drag_x[i] : cx[i], g_drag_x[i] >= 0 ? g_drag_y[i] : cy[i]);
         nk_layout((float)w, (float)h);
     }
     const float clear[4] = { 1, 1, 1, 1 };
@@ -286,7 +298,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--shot")) { headless = argv[++i]; }
         else if (!strcmp(argv[i], "--size")) { sscanf(argv[++i], "%dx%d", &sw, &sh); }
         else if (!strcmp(argv[i], "--page")) { page = argv[++i]; }
-        else if (!strcmp(argv[i], "--click") && nclick < HOST_MAX_CLICKS) { sscanf(argv[++i], "%f,%f", &cx[nclick], &cy[nclick]); nclick++; }
+        else if (!strcmp(argv[i], "--click") && nclick < HOST_MAX_CLICKS) { sscanf(argv[++i], "%f,%f", &cx[nclick], &cy[nclick]); g_drag_x[nclick] = -1; nclick++; }
+        else if (!strcmp(argv[i], "--drag") && nclick < HOST_MAX_CLICKS) { sscanf(argv[++i], "%f,%f,%f,%f", &cx[nclick], &cy[nclick], &g_drag_x[nclick], &g_drag_y[nclick]); nclick++; }
     }
     if (headless) { return run_headless(app, headless, sw, sh, page, cx, cy, nclick); }
     nk_trace("main entered");
@@ -384,10 +397,34 @@ int main(int argc, char **argv)
                     drag_canvas = nk_canvas_at(e.button.x, e.button.y);
                     dirty |= nk_pointer_down(e.button.x, e.button.y);
                 }
+                else if (e.button.button == SDL_BUTTON_MIDDLE || e.button.button == SDL_BUTTON_RIGHT)
+                {
+                    dirty |= nk_pointer_down_button(e.button.x, e.button.y, e.button.button == SDL_BUTTON_MIDDLE ? 1 : 2);
+                }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 if (e.button.button == SDL_BUTTON_LEFT) { drag_canvas = NULL; dirty |= nk_pointer_up(e.button.x, e.button.y); }
+                else if (e.button.button == SDL_BUTTON_MIDDLE || e.button.button == SDL_BUTTON_RIGHT)
+                {
+                    dirty |= nk_pointer_up_button(e.button.x, e.button.y, e.button.button == SDL_BUTTON_MIDDLE ? 1 : 2);
+                }
                 break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                /* SDL: positive y = away from the user; the DOM's deltaY is the opposite. */
+                dirty |= nk_wheel(e.wheel.mouse_x, e.wheel.mouse_y, -e.wheel.y * 100.0f);
+                break;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP:
+            {
+                /* Printable ASCII goes as the character itself, everything else by SDL's name
+                   ("Escape", "Backspace", "Delete", "Enter" match the DOM). */
+                char one[2] = { 0, 0 };
+                const char *name;
+                if (e.key.key >= 0x20 && e.key.key < 0x7f) { one[0] = (char)e.key.key; name = one; }
+                else { name = e.key.key == SDLK_RETURN ? "Enter" : SDL_GetKeyName(e.key.key); }
+                dirty |= nk_key(name, e.type == SDL_EVENT_KEY_DOWN);
+                break;
+            }
             case SDL_EVENT_WINDOW_MOUSE_LEAVE: dirty |= nk_pointer_leave(); break;
             default: break;
             }

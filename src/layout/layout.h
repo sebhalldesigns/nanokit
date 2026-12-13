@@ -40,6 +40,9 @@ extern "C" {
 /* The live document. */
 nk_dom_t *nk_layout_dom(void);
 
+/* Content box {x, y, w, h} of a laid-out element in page units (false if it has no box). */
+bool nk_node_rect(nk_node_t n, float out[4]);
+
 /* If JS changed the DOM since the last call: restyle + relayout. True if it did. */
 bool nk_layout_refresh(void);
 

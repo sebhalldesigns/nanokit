@@ -49,9 +49,15 @@ bool nk_js_take_dirty(void);
 
 /* Pointer events, called after layout.c updated hover/active. `n` is the element
    under the pointer (or NK_NODE_NONE). Each returns true if the page changed. */
-bool nk_js_pointer_down(nk_node_t n, float x, float y);
+bool nk_js_pointer_down(nk_node_t n, float x, float y, int button);
 bool nk_js_pointer_move(nk_node_t n, float x, float y);
-bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y);
+bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y, int button);
+bool nk_js_wheel(nk_node_t n, float x, float y, float dy);
+bool nk_js_key(const char *key, bool down);   /* DOM KeyboardEvent.key names; goes to document listeners */
+
+/* Called by nk_paint after layout, before drawing: runs requestAnimationFrame callbacks and
+   resize listeners, so pages draw their canvases at the right size. */
+void nk_js_frame(float w, float h);
 
 #ifdef __cplusplus
 }

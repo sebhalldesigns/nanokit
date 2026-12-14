@@ -2044,10 +2044,116 @@ void nk_set_resources(const nk_resource_t *table, size_t count)
     g_res_count = count;
 }
 
+/* On-disk overlay (nk_resources_set_dir). Each distinct relative path owns one heap buffer that
+   lives for the process; a lookup re-reads the file into it, so edits are picked up and memory
+   stays bounded. The pointer stays valid until the next lookup of the same path. */
+typedef struct
+{
+    char *name;
+    unsigned char *data;
+} disk_res_t;
+
+static char *g_res_dir;
+static disk_res_t *g_disk;
+static size_t g_ndisk;
+
+void nk_resources_set_dir(const char *dir)
+{
+    char *copy = NULL;
+    if (dir && dir[0])
+    {
+        size_t n = strlen(dir);
+        while (n > 1 && (dir[n - 1] == '/' || dir[n - 1] == '\\')) { n--; }
+        copy = (char *)malloc(n + 1);
+        if (copy)
+        {
+            memcpy(copy, dir, n);
+            copy[n] = 0;
+        }
+    }
+    free(g_res_dir);
+    g_res_dir = copy;
+}
+
+const char *nk_resources_dir(void)
+{
+    return g_res_dir;
+}
+
+/* Relative, no ".." segment, no drive letter or backslash tricks. */
+static bool res_path_safe(const char *p)
+{
+    if (!p[0] || p[0] == '/' || p[0] == '\\' || strchr(p, ':') || strchr(p, '\\')) { return false; }
+    for (const char *s = p; *s;)
+    {
+        const char *e = strchr(s, '/');
+        size_t len = e ? (size_t)(e - s) : strlen(s);
+        if (len == 2 && s[0] == '.' && s[1] == '.') { return false; }
+        s += len + (e ? 1 : 0);
+    }
+    return true;
+}
+
+static const unsigned char *disk_resource(const char *name, size_t *size)
+{
+#ifdef __EMSCRIPTEN__
+    (void)name; (void)size;
+    return NULL;
+#else
+    if (!g_res_dir || !res_path_safe(name)) { return NULL; }
+    size_t dl = strlen(g_res_dir), nl = strlen(name);
+    char *full = (char *)malloc(dl + nl + 2);
+    if (!full) { return NULL; }
+    memcpy(full, g_res_dir, dl);
+    full[dl] = '/';
+    memcpy(full + dl + 1, name, nl + 1);
+    FILE *f = fopen(full, "rb");
+    free(full);
+    if (!f) { return NULL; }
+    unsigned char *buf = NULL;
+    long len = -1;
+    if (fseek(f, 0, SEEK_END) == 0 && (len = ftell(f)) >= 0 && fseek(f, 0, SEEK_SET) == 0)
+    {
+        buf = (unsigned char *)malloc((size_t)len + 1);
+        if (buf && fread(buf, 1, (size_t)len, f) != (size_t)len) { free(buf); buf = NULL; }
+    }
+    fclose(f);
+    if (!buf) { return NULL; }
+    buf[len] = 0;       /* NUL-terminated like the embedded copies */
+    for (size_t i = 0; i < g_ndisk; i++)
+    {
+        if (!strcmp(g_disk[i].name, name))
+        {
+            free(g_disk[i].data);
+            g_disk[i].data = buf;
+            *size = (size_t)len;
+            return buf;
+        }
+    }
+    disk_res_t *grown = (disk_res_t *)realloc(g_disk, (g_ndisk + 1) * sizeof *g_disk);
+    char *key = (char *)malloc(nl + 1);
+    if (!grown || !key)
+    {
+        if (grown) { g_disk = grown; }
+        free(key);
+        free(buf);
+        return NULL;
+    }
+    memcpy(key, name, nl + 1);
+    g_disk = grown;
+    g_disk[g_ndisk].name = key;
+    g_disk[g_ndisk++].data = buf;
+    *size = (size_t)len;
+    return buf;
+#endif
+}
+
 const unsigned char *nk_resource(const char *name, size_t *size)
 {
     while (name[0] == '.' && name[1] == '/') { name += 2; }
     while (name[0] == '/') { name++; }
+    const unsigned char *disk = disk_resource(name, size);
+    if (disk) { return disk; }
     for (size_t i = 0; i < g_res_count; i++)
     {
         if (!strcmp(g_res[i].name, name))

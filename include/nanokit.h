@@ -44,6 +44,14 @@ typedef struct
 void nk_set_resources(const nk_resource_t *table, size_t count);
 const unsigned char *nk_resource(const char *name, size_t *size);
 
+/* Optional on-disk overlay: with a non-NULL dir, nk_resource() (so the entry page, linked CSS and
+   script src=) tries <dir>/<name> first and falls back to the embedded copy. NULL turns it off; the
+   string is copied. Paths that are absolute or contain ".." are never read from disk. Call it before
+   the page loads (an app's init hook runs before). Disk data is owned by nanokit and valid until the
+   next lookup of the same path. No-op on the web target. */
+void nk_resources_set_dir(const char *dir);
+const char *nk_resources_dir(void);
+
 /* One-time init. vg: the NanoVG context the host draws with (e.g. from
    nvg_wgpu_create). font_regular/font_bold: TTF paths, or NULL, NULL for the built-in
    Inter (SIL OFL 1.1, thirdparty/inter) that is compiled into the library. */

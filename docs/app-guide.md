@@ -57,6 +57,9 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 - Native: `build\win-clangcl\bin\nk_demo.exe --page list.html` (add `--touch` to drag-scroll with the mouse, with momentum)
 - Headless: `nk_demo --shot out.bmp --size 600x500 --page list.html --wheel 300,300,1500 --click 300,200` (`--wheel X,Y,DY` scrolls by DY page units; `--drag X,Y,DY` with `--touch` drags)
 
+## iPhone / iPad and rotation (iOS)
+Apps are universal by default: iPhone portrait, iPad all four orientations, full screen (`UIRequiresFullScreen`, so no Split View / Slide Over). Set before `nanokit_add_app` (cache or normal variables): `NK_IOS_DEVICE_FAMILY` (`"1,2"` default, `"1"` iPhone only, `"2"` iPad only), `NK_IOS_ORIENTATIONS` (iPhone, default `portrait`) and `NK_IOS_ORIENTATIONS_IPAD` (default `all`); each a list of `portrait`, `upside-down`, `landscape-left`, `landscape-right`, or `all`. On rotation the host reconfigures the surface, re-lays the page out at the new window size and re-sends `safearea`, so pages must be fluid (use `max-width` with `margin: 0 auto` for a centred column on wide screens). The iOS host takes `--orientation portrait|upside-down|landscape-left|landscape-right` as a launch argument (simulator testing: it asks UIKit for that orientation after start-up).
+
 ## Safe area (iOS)
 On iOS the page covers the whole screen (like `viewport-fit=cover` on the web), so backgrounds run under the status bar and home indicator. The host sends the insets in points as an event, on load and whenever they change: `nanokit.on('safearea', function (i) { ... })` with `i = {top, right, bottom, left}`. Pad your header and bottom bar with them, e.g. `tabbar.style.paddingBottom = Math.max(12, i.bottom) + 'px'`. Desktop hosts don't send it, so default to zero insets.
 

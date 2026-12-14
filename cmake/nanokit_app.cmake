@@ -11,6 +11,10 @@
 #                the target name. Simulator builds (Ninja) are ad-hoc signed; device builds use the
 #                Xcode generator with automatic signing for team ${NK_IOS_TEAM}.
 #                NK_IOS_STATUS_BAR: UIStatusBarStyle (default UIStatusBarStyleLightContent).
+#                NK_IOS_DEVICE_FAMILY: "1,2" (default: iPhone + iPad), "1" iPhone only, "2" iPad only.
+#                NK_IOS_ORIENTATIONS: iPhone orientations (default "portrait"); NK_IOS_ORIENTATIONS_IPAD:
+#                iPad orientations (default "all"). Lists of portrait, upside-down, landscape-left,
+#                landscape-right (or "all"). UIRequiresFullScreen stays on (no Split View / Slide Over).
 # UI is relative to the calling CMakeLists.txt; ENTRY defaults to index.html.
 # The app's sources can include "<anything>" relative to the calling project's root.
 include_guard(GLOBAL)
@@ -73,6 +77,27 @@ function(nanokit_add_app target)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NK_WGPU_DLL} $<TARGET_FILE_DIR:${target}>)
 endfunction()
 
+# Appends a plist <key>/<array> of interface orientations to the variable named by out.
+function(_nk_plist_orientations out key list)
+    string(REPLACE "," ";" _l "${list}")
+    if("${_l}" STREQUAL "all")
+        set(_l portrait;upside-down;landscape-left;landscape-right)
+    endif()
+    set(_map_portrait UIInterfaceOrientationPortrait)
+    set(_map_upside-down UIInterfaceOrientationPortraitUpsideDown)
+    set(_map_landscape-left UIInterfaceOrientationLandscapeLeft)
+    set(_map_landscape-right UIInterfaceOrientationLandscapeRight)
+    set(_x "    <key>${key}</key>\n    <array>\n")
+    foreach(_o IN LISTS _l)
+        if(NOT DEFINED _map_${_o})
+            message(FATAL_ERROR "nanokit_add_app: unknown iOS orientation '${_o}'")
+        endif()
+        string(APPEND _x "        <string>${_map_${_o}}</string>\n")
+    endforeach()
+    string(APPEND _x "    </array>\n")
+    set(${out} "${${out}}${_x}" PARENT_SCOPE)
+endfunction()
+
 # iOS half of nanokit_add_app (reads the caller's parsed A_* variables).
 macro(_nanokit_ios_app target)
     target_link_libraries(${target} PRIVATE nanokit_host)
@@ -105,6 +130,29 @@ macro(_nanokit_ios_app target)
     if(NK_IOS_STATUS_BAR)
         set(NK_PLIST_STATUS_BAR ${NK_IOS_STATUS_BAR})
     endif()
+    # Device family and orientations (see the header comment for the knobs).
+    set(_family "1,2")
+    if(DEFINED NK_IOS_DEVICE_FAMILY)
+        set(_family ${NK_IOS_DEVICE_FAMILY})
+    endif()
+    set(NK_PLIST_FAMILY_ARRAY "")
+    string(REPLACE "," ";" _fam_list "${_family}")
+    foreach(_f IN LISTS _fam_list)
+        string(APPEND NK_PLIST_FAMILY_ARRAY "        <integer>${_f}</integer>\n")
+    endforeach()
+    set(_ori_phone "portrait")
+    if(DEFINED NK_IOS_ORIENTATIONS)
+        set(_ori_phone ${NK_IOS_ORIENTATIONS})
+    endif()
+    set(_ori_pad "all")
+    if(DEFINED NK_IOS_ORIENTATIONS_IPAD)
+        set(_ori_pad ${NK_IOS_ORIENTATIONS_IPAD})
+    endif()
+    set(NK_PLIST_ORIENTATIONS "")
+    _nk_plist_orientations(NK_PLIST_ORIENTATIONS UISupportedInterfaceOrientations "${_ori_phone}")
+    if(_family MATCHES "2")
+        _nk_plist_orientations(NK_PLIST_ORIENTATIONS UISupportedInterfaceOrientations~ipad "${_ori_pad}")
+    endif()
     set(_sim FALSE)
     set(NK_PLIST_PLATFORM iPhoneOS)
     if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
@@ -126,7 +174,7 @@ macro(_nanokit_ios_app target)
         MACOSX_BUNDLE_INFO_PLIST ${_plist}
         MACOSX_BUNDLE_GUI_IDENTIFIER ${NK_PLIST_BUNDLE_ID}
         XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${NK_PLIST_BUNDLE_ID}
-        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY 1
+        XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "${_family}"
         XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic
         XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${NK_IOS_TEAM}")
     if(_sim AND NOT CMAKE_GENERATOR STREQUAL "Xcode")

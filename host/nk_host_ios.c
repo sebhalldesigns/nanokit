@@ -15,6 +15,8 @@
 **                 Launch args (simctl launch ... <args>): --tap X,Y (window points,
 **                 repeatable) injects a synthetic touch after the first frame;
 **                 --page NAME loads another embedded page; --type-native TEXT types into the native text editor once one shows;
+**                 --orientation portrait|upside-down|landscape-left|landscape-right asks UIKit to rotate
+**                 after the first frame (headless rotation tests);
 **                 --type-bench N types N characters (one per 100 ms) and logs the cost of each key and frame.
 **                 Text fields are edited by native UIKit views (nk_text_ios.m).
 **
@@ -34,6 +36,7 @@
 #include "nk_host_ios.h"
 #include "nk_scroll_ios.h"
 #include "nk_text_ios.h"
+#include "nk_orient_ios.h"
 #include "nk_post.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -68,6 +71,7 @@ typedef struct host_s
     SDL_FingerID finger; /* the finger driving the pointer (0 = none) */
     int frames;
     int ntap, taps_sent;
+    const char *orient;     /* --orientation: requested once, after the first frame */
     float tap_x[HOST_MAX_TAPS], tap_y[HOST_MAX_TAPS];
 } host_t;
 
@@ -203,6 +207,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     *appstate = h;
     /* Touch comes in as finger events: no emulated mouse (its button-up would click on cancel). */
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    /* SDL's view controller otherwise derives the allowed orientations from the (ignored) window
+       size, i.e. portrait only. Allow all four: UIKit intersects them with the Info.plist lists. */
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait PortraitUpsideDown LandscapeLeft LandscapeRight");
     h->app = nk_app_def();
     for (int i = 1; i + 1 < argc; i++)
     {
@@ -213,6 +220,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         else if (!strcmp(argv[i], "--page"))
         {
             g_page = argv[++i];
+        }
+        else if (!strcmp(argv[i], "--orientation"))
+        {
+            h->orient = argv[++i];
         }
         else if (!strcmp(argv[i], "--type-native"))
         {
@@ -341,6 +352,12 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         push_tap(h, h->tap_x[h->taps_sent], h->tap_y[h->taps_sent]);
         SDL_Log("nanokit: injected tap at %.0f,%.0f", h->tap_x[h->taps_sent], h->tap_y[h->taps_sent]);
         h->taps_sent++;
+    }
+    if (h->frames > 0 && h->orient)
+    {
+        void *uiwindow = SDL_GetPointerProperty(SDL_GetWindowProperties(h->win), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
+        SDL_Log("nanokit: orientation request %s: %d", h->orient, uiwindow && nk_orient_ios_request(uiwindow, h->orient));
+        h->orient = NULL;
     }
     if (h->dirty || h->animating)
     {

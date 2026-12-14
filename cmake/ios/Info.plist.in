@@ -31,7 +31,7 @@
     <string>@NK_PLIST_MIN_OS@</string>
     <key>UIDeviceFamily</key>
     <array>
-        <integer>1</integer>
+@NK_PLIST_FAMILY_ARRAY@
     </array>
     <key>UIRequiredDeviceCapabilities</key>
     <array>
@@ -44,10 +44,7 @@
     </dict>
     <key>UIRequiresFullScreen</key>
     <true/>
-    <key>UISupportedInterfaceOrientations</key>
-    <array>
-        <string>UIInterfaceOrientationPortrait</string>
-    </array>
+@NK_PLIST_ORIENTATIONS@
     <key>UIStatusBarStyle</key>
     <string>@NK_PLIST_STATUS_BAR@</string>
     <key>UIViewControllerBasedStatusBarAppearance</key>

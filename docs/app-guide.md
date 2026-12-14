@@ -5,6 +5,7 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 ## Layout of the UI folder (`UI` in `nanokit_add_app`)
 - `index.html` - the entry page (or whatever `ENTRY` names). Link CSS with `<link rel="stylesheet" href="style.css">` (paths relative to the UI folder, no `..`); inline `<style>` also works.
 - Everything under the UI folder is compiled into the executable at build time (`cmake/embed.cmake`, `nk_embed_resources`): the exe reads no UI files at runtime. After adding or removing files re-run the cmake build (edits to existing files rebuild automatically).
+  Optional overlay: `nk_resources_set_dir(dir)` (call from `init`, before the page loads) makes every resource lookup (entry page, linked CSS, script `src`) try `<dir>/<path>` on disk first and fall back to the embedded copy; `NULL` disables it, `nk_resources_dir()` reads it back. Absolute paths and `..` segments are never read from disk, and the overlay is a no-op on the web target. Nanokit has no page-reload call; the overlay applies to whatever loads after it is set.
 - `style.css`, `main.js` – split by feature later (`panels.css`, ...). No build step, no bundler, no framework, no npm.
 
 ## HTML rules

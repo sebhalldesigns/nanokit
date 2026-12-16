@@ -139,6 +139,10 @@ typedef struct
     float pad_l, pad_t, pad_r, pad_b;   /* padding: text is drawn (and clipped) under it */
     float scroll_x, scroll_y;   /* the text's scroll inside the content box */
     uint32_t caret, anchor;     /* selection as byte offsets into value (equal: no selection) */
+    /* Input traits from the element's HTML attributes, for a native editor (NULL: attribute absent):
+       autocorrect "on"|"off", autocapitalize "off"|"none"|"sentences"|"words"|"characters",
+       spellcheck "true"|"false". */
+    const char *autocorrect, *autocapitalize, *spellcheck;
 } nk_focus_info_t;
 /* The focused field, if any (kind NONE and false otherwise). */
 bool nk_focus_info(nk_focus_info_t *out);

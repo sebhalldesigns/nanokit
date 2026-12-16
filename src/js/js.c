@@ -31,7 +31,7 @@
 ** MARK: CONSTANTS & MACROS
 ***************************************************************/
 
-#define JS_MAX_COMMANDS 32
+#define JS_MAX_COMMANDS 256   /* an app with platform bridges registers well over 32 */
 #define JS_NAME_MAX     48
 #define JS_TEXT_MAX     16384
 #define JS_SELECTOR_MAX 256
@@ -869,6 +869,7 @@ bool nk_js_register(const char *name, nk_js_command_fn fn, void *user)
     }
     if (g_cmd_count >= JS_MAX_COMMANDS)
     {
+        fprintf(stderr, "nk_js_register: no room for '%s' (JS_MAX_COMMANDS %d)\n", name, JS_MAX_COMMANDS);
         return false;
     }
     strcpy(g_cmd[g_cmd_count].name, name);

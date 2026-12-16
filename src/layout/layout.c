@@ -2359,6 +2359,9 @@ bool nk_focus_info(nk_focus_info_t *out)
     out->scroll_y = f->sy;
     out->caret = f->caret;
     out->anchor = f->anchor;
+    out->autocorrect = nk_dom_attr(&g_dom, g_focus, "autocorrect");
+    out->autocapitalize = nk_dom_attr(&g_dom, g_focus, "autocapitalize");
+    out->spellcheck = nk_dom_attr(&g_dom, g_focus, "spellcheck");
     return true;
 }
 

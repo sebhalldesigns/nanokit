@@ -30,6 +30,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 /***************************************************************
 ** MARK: CONSTANTS & MACROS
@@ -351,6 +352,35 @@ static CGRect frame_for(const nk_focus_info_t *fi)
     return CGRectMake(fi->content.x, fi->content.y + (fi->baseline - actual), fi->content.w, fi->content.h);
 }
 
+static bool attr_is(const char *v, const char *want)
+{
+    return v && !strcasecmp(v, want);
+}
+
+/* autocorrect / autocapitalize / spellcheck attributes, as Safari on iOS reads them. Autocorrect off
+   also turns off smart quotes, dashes and spacing (they rewrite what was typed, e.g. in a word quiz). */
+static void apply_traits(id<UITextInputTraits> t, const nk_focus_info_t *fi)
+{
+    if (attr_is(fi->autocorrect, "off") || attr_is(fi->autocorrect, "false"))
+    {
+        t.autocorrectionType = UITextAutocorrectionTypeNo;
+        t.smartQuotesType = UITextSmartQuotesTypeNo;
+        t.smartDashesType = UITextSmartDashesTypeNo;
+        t.smartInsertDeleteType = UITextSmartInsertDeleteTypeNo;
+    }
+    else if (attr_is(fi->autocorrect, "on") || attr_is(fi->autocorrect, "true"))
+    {
+        t.autocorrectionType = UITextAutocorrectionTypeYes;
+    }
+    const char *c = fi->autocapitalize;
+    if (attr_is(c, "off") || attr_is(c, "none")) t.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    else if (attr_is(c, "words")) t.autocapitalizationType = UITextAutocapitalizationTypeWords;
+    else if (attr_is(c, "characters")) t.autocapitalizationType = UITextAutocapitalizationTypeAllCharacters;
+    else if (attr_is(c, "sentences") || attr_is(c, "on")) t.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+    if (attr_is(fi->spellcheck, "false")) t.spellCheckingType = UITextSpellCheckingTypeNo;
+    else if (attr_is(fi->spellcheck, "true")) t.spellCheckingType = UITextSpellCheckingTypeYes;
+}
+
 static void create_editor(const nk_focus_info_t *fi, UIView *host)
 {
     NSString *text = nsstr(fi->value, fi->len);
@@ -365,6 +395,7 @@ static void create_editor(const nk_focus_info_t *fi, UIView *host)
         tv.textContainerInset = UIEdgeInsetsMake(fi->pad_t - baseline_shift(fi), fi->pad_l, fi->pad_b + baseline_shift(fi), fi->pad_r);
         tv.textContainer.lineFragmentPadding = 0;
         tv.autocapitalizationType = UITextAutocapitalizationTypeSentences;
+        apply_traits(tv, fi);
         tv.typingAttributes = attrs;
         tv.attributedText = kerned(text, attrs);
         tv.tintColor = color_of(fi->color);
@@ -391,6 +422,10 @@ static void create_editor(const nk_focus_info_t *fi, UIView *host)
         {
             tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
             tf.autocorrectionType = UITextAutocorrectionTypeNo;
+        }
+        else
+        {
+            apply_traits(tf, fi);
         }
         tf.attributedText = kerned(text, field_attrs(fi));
         tf.delegate = g_delegate;

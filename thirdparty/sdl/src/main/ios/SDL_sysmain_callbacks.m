@@ -54,7 +54,9 @@ static SDLIosMainCallbacksDisplayLink *globalDisplayLink;
                 self.displayLink.preferredFrameRateRange = CAFrameRateRangeMake((frame_rate * 2) / 3, frame_rate, frame_rate);
             }
         }
-        [self.displayLink addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
+        // nanokit: common modes, not the default mode only. While a finger drags a UIScrollView the run loop is in
+        // UITrackingRunLoopMode, and the app would not draw until the finger lifts (nk_scroll_ios.m).
+        [self.displayLink addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSRunLoopCommonModes];
     }
     return self;
 }

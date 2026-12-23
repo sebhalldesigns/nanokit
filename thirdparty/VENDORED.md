@@ -14,4 +14,4 @@ Inter 4.1 (rsms/inter, release v4.1, SIL OFL 1.1; LICENSE.txt alongside). Static
 
 ## phosphor
 Phosphor Icons web fonts 2.1.2 (github.com/phosphor-icons/web v2.1.2, MIT; LICENSE.txt alongside). `Phosphor-Light.ttf` and `Phosphor-Fill.ttf` from `src/light` and `src/fill`, **modified**: subset to the ~370 icons listed in `tools/fonts/icons-list.txt` (private-use glyphs only, ligature table dropped, ~100 KB and ~85 KB). `icons.txt` is the generated `name codepoint` table (names and codepoints from the release's `style.css`). Regenerate with `tools/fonts/build_icons.py`. Compiled into libnanokit (`nk_icon_res`).
-
+- sdl/src/main/ios/SDL_sysmain_callbacks.m: the display link runs in the common run loop modes, so the app keeps drawing while a finger drags a UIScrollView.

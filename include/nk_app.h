@@ -73,6 +73,12 @@ typedef struct nk_app_def_t
        here) and has come back to the foreground (the host redraws after this). */
     void (*suspend)(void *user_data);
     void (*resume)(void *user_data);
+
+    /* Mobile (iOS): the page did not load. Point the resources somewhere else (nk_resources_set_dir) and
+       return true to load it once more; false (or no hook) ends the app. */
+    bool (*page_failed)(void *user_data);
+    /* Mobile (iOS): the first frame of the page is on the screen. */
+    void (*page_shown)(void *user_data);
 } nk_app_def_t;
 
 /***************************************************************

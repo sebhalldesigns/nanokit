@@ -205,6 +205,9 @@ typedef const char *(*nk_js_command_fn)(const char *args_json, void *user);
 
 bool nk_js_init(void);                                  /* optional: scripts/eval create the context on demand */
 bool nk_js_register(const char *name, nk_js_command_fn fn, void *user);   /* works before and after init */
+/* Told about every uncaught error in the page's scripts (message, stack; "" if none), also while the page loads. */
+typedef void (*nk_js_error_fn)(const char *message, const char *stack, void *user);
+void nk_js_set_error_handler(nk_js_error_fn fn, void *user);
 bool nk_js_eval(const char *src, const char *name);     /* false if it threw (message goes to stderr) */
 bool nk_js_emit(const char *event, const char *json);   /* C -> JS: calls nanokit.on(event) callbacks; true if the page changed */
 /* After nk_js_eval (or anything else that ran JS): if the DOM changed, restyle + relayout and

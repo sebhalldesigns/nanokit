@@ -155,6 +155,7 @@ static void frame(host_t *h)
     {
         SDL_Log("nanokit: first frame %dx%d px, dpr %.1f, safe area %d,%d %dx%d pt",
                 h->gpu.width, h->gpu.height, dpr, h->safe.x, h->safe.y, h->safe.w, h->safe.h);
+        if (h->app->page_shown) { h->app->page_shown(h->app->user_data); }
     }
 }
 
@@ -259,7 +260,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     if (!nk_load_resource(g_page ? g_page : nk_app_entry))
     {
         SDL_Log("load failed: %s", g_page ? g_page : nk_app_entry);
-        return SDL_APP_FAILURE;
+        if (!h->app->page_failed || !h->app->page_failed(h->app->user_data) || !nk_load_resource(nk_app_entry))
+        {
+            return SDL_APP_FAILURE;
+        }
     }
     /* Touch scrolling: a hidden UIScrollView's pan recognizer on the UIWindow drives nanokit's
        scroll offsets (native deceleration, rubber band, tap-vs-scroll cancellation). */

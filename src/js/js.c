@@ -254,6 +254,9 @@ static bool js_id(JSContext *ctx, JSValueConst v, nk_node_t *out)
     return true;
 }
 
+static nk_js_error_fn g_error_fn;
+static void *g_error_user;
+
 static void report_exception(JSContext *ctx)
 {
     JSValue ex = JS_GetException(ctx);
@@ -261,6 +264,7 @@ static void report_exception(JSContext *ctx)
     JSValue stack = JS_GetPropertyStr(ctx, ex, "stack");
     const char *st = JS_IsUndefined(stack) ? NULL : JS_ToCString(ctx, stack);
     fprintf(stderr, "[js] uncaught: %s\n%s", msg ? msg : "(exception)", st ? st : "");
+    if (g_error_fn) { g_error_fn(msg ? msg : "(exception)", st ? st : "", g_error_user); }
     if (st)
     {
         JS_FreeCString(ctx, st);
@@ -876,6 +880,12 @@ bool nk_js_register(const char *name, nk_js_command_fn fn, void *user)
     g_cmd[g_cmd_count].user = user;
     g_cmd_count++;
     return true;
+}
+
+void nk_js_set_error_handler(nk_js_error_fn fn, void *user)
+{
+    g_error_fn = fn;
+    g_error_user = user;
 }
 
 bool nk_js_eval(const char *src, const char *name)

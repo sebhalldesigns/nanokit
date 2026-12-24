@@ -17,6 +17,7 @@
 
 #include <style/style.h>
 
+#include <stdlib.h>
 #include <string.h>
 
 /***************************************************************
@@ -59,9 +60,10 @@ typedef struct
 static nk_node_t g_focus = NK_NODE_NONE;   /* :focus target (nk_style_set_focus) */
 static float g_viewport_w;                 /* @media width (nk_style_set_viewport) */
 
-/* Scratch for one node's matched rules. Static (not stack) because a
-   sheet holds up to NK_CSS_MAX_RULES rules and the call is not reentrant. */
-static style_hit_t STYLE_HITS[NK_CSS_MAX_RULES];
+/* Scratch for one node's matched rules: as many as the sheet has (nk_style_resolve makes room). Shared: the
+   call is not reentrant. */
+static style_hit_t *STYLE_HITS;
+static uint32_t g_hits_cap;
 static nk_decl_t STYLE_INLINE[STYLE_INLINE_MAX];
 
 /***************************************************************
@@ -293,9 +295,9 @@ static void style_cascade(const style_ctx_t *cx, nk_node_t node, nk_style_t *st,
             }
             continue;
         }
-        if (hits >= NK_CSS_MAX_RULES)
+        if (hits >= g_hits_cap)
         {
-            break;
+            break;      /* only when out of memory */
         }
         STYLE_HITS[hits].origin = sel->rule < ua_rule_count ? STYLE_ORIGIN_UA : STYLE_ORIGIN_AUTHOR;
         STYLE_HITS[hits].spec = sel->specificity;
@@ -391,6 +393,15 @@ void nk_style_resolve(const nk_dom_t *dom, const nk_sheet_t *sheet, uint32_t ua_
     if (!dom || !sheet || !out)
     {
         return;
+    }
+    if (sheet->rule_count > g_hits_cap)
+    {
+        style_hit_t *h = realloc(STYLE_HITS, sheet->rule_cap * sizeof *h);
+        if (h)
+        {
+            STYLE_HITS = h;
+            g_hits_cap = sheet->rule_cap;
+        }
     }
     cx.dom = dom;
     cx.sheet = sheet;

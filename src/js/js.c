@@ -25,13 +25,13 @@
 #include <quickjs.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /***************************************************************
 ** MARK: CONSTANTS & MACROS
 ***************************************************************/
 
-#define JS_MAX_COMMANDS 32
 #define JS_NAME_MAX     48
 #define JS_TEXT_MAX     16384
 #define JS_SELECTOR_MAX 256
@@ -227,8 +227,8 @@ static JSContext *g_ctx;
 static JSValue g_dispatch, g_emit;
 static bool g_dirty;
 static bool g_listen[EV_COUNT];
-static js_command_t g_cmd[JS_MAX_COMMANDS];
-static int g_cmd_count;
+static js_command_t *g_cmd;     /* grows by doubling */
+static int g_cmd_count, g_cmd_cap;
 static nk_sheet_t g_scratch;    /* selectors for querySelector are parsed into this */
 static char g_text[JS_TEXT_MAX];
 static uint16_t g_pin[NK_DOM_MAX_NODES];   /* live JS wrappers per node */
@@ -871,9 +871,16 @@ bool nk_js_register(const char *name, nk_js_command_fn fn, void *user)
             return true;
         }
     }
-    if (g_cmd_count >= JS_MAX_COMMANDS)
+    if (g_cmd_count == g_cmd_cap)
     {
-        return false;
+        int cap = g_cmd_cap ? g_cmd_cap * 2 : 32;
+        js_command_t *c = realloc(g_cmd, (size_t)cap * sizeof *c);
+        if (!c)
+        {
+            return false;
+        }
+        g_cmd = c;
+        g_cmd_cap = cap;
     }
     strcpy(g_cmd[g_cmd_count].name, name);
     g_cmd[g_cmd_count].fn = fn;

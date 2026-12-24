@@ -18,6 +18,7 @@
 #include <css/css.h>
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 /***************************************************************
@@ -71,6 +72,7 @@ typedef struct
     nk_decl_t *out;
     uint32_t *count;
     uint32_t max;
+    nk_sheet_t *sheet;      /* set: out is its decls, which grow */
 } css_emit_t;
 
 typedef struct
@@ -440,9 +442,31 @@ static void css_skip_at_rule(css_cur_t *c)
     }
 }
 
+/* Room for `need` elements in *p, which has *cap: doubles (from 64) until they fit. */
+static bool css_grow(void **p, uint32_t *cap, size_t need, size_t elem)
+{
+    if (need <= *cap)
+    {
+        return true;
+    }
+    size_t n = *cap ? *cap : 64;
+    while (n < need)
+    {
+        n *= 2;
+    }
+    void *q = n <= UINT32_MAX ? realloc(*p, n * elem) : NULL;
+    if (!q)
+    {
+        return false;
+    }
+    *p = q;
+    *cap = (uint32_t)n;
+    return true;
+}
+
 static bool css_pool_put(nk_sheet_t *sheet, const char *s, size_t n, nk_str_t *out)
 {
-    if ((size_t)sheet->pool_used + n + 1 > NK_CSS_POOL_SIZE)
+    if (!css_grow((void **)&sheet->pool, &sheet->pool_cap, (size_t)sheet->pool_used + n + 1, 1))
     {
         return false;
     }
@@ -695,7 +719,7 @@ static css_res_t css_selectors(nk_sheet_t *sheet, const char *s, size_t n, uint3
         {
             continue;
         }
-        if (sheet->selector_count >= NK_CSS_MAX_SELECTORS)
+        if (!css_grow((void **)&sheet->selectors, &sheet->selector_cap, (size_t)sheet->selector_count + 1, sizeof *sheet->selectors))
         {
             return CSS_FULL;
         }
@@ -1099,7 +1123,16 @@ static bool css_tokenize(const char *v, size_t vn, css_tok_t *toks, size_t max, 
 
 static css_res_t css_push(css_emit_t *e, const nk_decl_t *d, uint32_t n)
 {
-    if (*e->count + n > e->max)
+    if (e->sheet)
+    {
+        nk_sheet_t *s = e->sheet;
+        if (!css_grow((void **)&s->decls, &s->decl_cap, (size_t)s->decl_count + n, sizeof *s->decls))
+        {
+            return CSS_FULL;
+        }
+        e->out = s->decls;
+    }
+    else if (*e->count + n > e->max)
     {
         return CSS_FULL;
     }
@@ -1793,7 +1826,7 @@ static css_res_t css_rule(nk_sheet_t *sheet, css_cur_t *c, const css_media_t *me
     {
         return css_body(c, NULL);
     }
-    if (sheet->rule_count >= NK_CSS_MAX_RULES)
+    if (!css_grow((void **)&sheet->rules, &sheet->rule_cap, (size_t)sheet->rule_count + 1, sizeof *sheet->rules))
     {
         return CSS_FULL;
     }
@@ -1817,7 +1850,7 @@ static css_res_t css_rule(nk_sheet_t *sheet, css_cur_t *c, const css_media_t *me
     rl->media_max_w = media->max_w;
     sheet->rule_count++;
 
-    css_emit_t e = { sheet->decls, &sheet->decl_count, NK_CSS_MAX_DECLS };
+    css_emit_t e = { .count = &sheet->decl_count, .sheet = sheet };
     r = css_body(c, &e);
     rl->decl_count = sheet->decl_count - rl->decl_first;
     return r;
@@ -1831,7 +1864,7 @@ void nk_sheet_init(nk_sheet_t *sheet)
 {
     if (sheet)
     {
-        memset(sheet, 0, sizeof *sheet);
+        sheet->rule_count = sheet->selector_count = sheet->decl_count = sheet->pool_used = 0;
     }
 }
 
@@ -1896,6 +1929,7 @@ uint32_t nk_css_parse_inline(const char *src, size_t len, nk_decl_t *out, uint32
     e.out = out;
     e.count = &count;
     e.max = max;
+    e.sheet = NULL;
     while (c.p < c.end)
     {
         char buf[CSS_TEXT_MAX];
@@ -1916,7 +1950,7 @@ uint32_t nk_css_parse_inline(const char *src, size_t len, nk_decl_t *out, uint32
 
 const char *nk_sheet_str(const nk_sheet_t *sheet, nk_str_t s)
 {
-    if (!sheet || s.len == 0 || (size_t)s.off + s.len >= NK_CSS_POOL_SIZE)
+    if (!sheet || s.len == 0 || (size_t)s.off + s.len >= sheet->pool_used)
     {
         return "";
     }

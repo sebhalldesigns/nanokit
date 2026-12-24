@@ -28,12 +28,8 @@ extern "C" {
 ** MARK: CONSTANTS & MACROS
 ***************************************************************/
 
-#define NK_CSS_MAX_RULES     512
-#define NK_CSS_MAX_SELECTORS 1024   /* complex selectors (one per comma item) */
-#define NK_CSS_MAX_DECLS     4096
 #define NK_CSS_MAX_COMPOUNDS 4      /* parts in one complex selector */
 #define NK_CSS_MAX_CLASSES   4      /* classes in one compound */
-#define NK_CSS_POOL_SIZE     (32 * 1024)
 
 /***************************************************************
 ** MARK: TYPEDEFS
@@ -150,27 +146,30 @@ typedef struct
     float media_max_w;              /* @media (max-width): up to this width; 0 = none */
 } nk_rule_t;
 
+/* The arrays grow by doubling as rules are added, so a sheet has no fixed size: a pointer into one is only
+   good until the next nk_css_parse. */
 typedef struct
 {
-    nk_rule_t rules[NK_CSS_MAX_RULES];
-    uint32_t rule_count;
-    nk_selector_t selectors[NK_CSS_MAX_SELECTORS];
-    uint32_t selector_count;
-    nk_decl_t decls[NK_CSS_MAX_DECLS];
-    uint32_t decl_count;
-    char pool[NK_CSS_POOL_SIZE];    /* ids/classes, NUL terminated */
-    uint32_t pool_used;
+    nk_rule_t *rules;
+    uint32_t rule_count, rule_cap;
+    nk_selector_t *selectors;       /* complex selectors (one per comma item) */
+    uint32_t selector_count, selector_cap;
+    nk_decl_t *decls;
+    uint32_t decl_count, decl_cap;
+    char *pool;                     /* ids/classes, NUL terminated */
+    uint32_t pool_used, pool_cap;
 } nk_sheet_t;
 
 /***************************************************************
 ** MARK: FUNCTION DEFS
 ***************************************************************/
 
+/* Empty the sheet (all zero, or used before: it keeps its memory for the next rules). */
 void nk_sheet_init(nk_sheet_t *sheet);
 
 /* Append rules parsed from CSS source. Unknown properties/values and
-   at-rules are skipped silently, like a browser. Returns false only on
-   capacity overflow. */
+   at-rules are skipped silently, like a browser. Returns false only when
+   out of memory. */
 bool nk_css_parse(nk_sheet_t *sheet, const char *src, size_t len);
 
 /* Parse a `style=""` attribute body into out[] (up to max). Returns count. */

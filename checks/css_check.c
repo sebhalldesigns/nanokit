@@ -227,8 +227,27 @@ static void test_units_and_fallbacks(void)
     CHECK(g_sheet.selectors[0].parts[0].tag == NK_TAG_SPAN);
 }
 
+/* A sheet grows: nothing is lost or moved wrongly past the first allocation, and init keeps its memory. */
+static void test_growth(void)
+{
+    char rule[64];
+    nk_sheet_init(&g_sheet);
+    for (int i = 0; i < 5000; i++)
+    {
+        int n = snprintf(rule, sizeof rule, ".c%d,.d%d{width:%dpx;margin:%dpx}", i, i, i, i);
+        CHECK(nk_css_parse(&g_sheet, rule, (size_t)n));
+    }
+    CHECK(g_sheet.rule_count == 5000 && g_sheet.selector_count == 10000 && g_sheet.decl_count == 25000);
+    CHECK(strcmp(nk_sheet_str(&g_sheet, g_sheet.selectors[9999].parts[0].classes[0]), "d4999") == 0);
+    CHECK(g_sheet.rules[2500].decl_first == 12500 && g_sheet.decls[12500].value.num == 2500.0f);
+    uint32_t cap = g_sheet.rule_cap;
+    nk_sheet_init(&g_sheet);
+    CHECK(g_sheet.rule_count == 0 && g_sheet.rule_cap == cap);
+}
+
 int main(void)
 {
+    test_growth();
     test_selectors();
     test_garbage();
     test_shorthands();

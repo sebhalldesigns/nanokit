@@ -60,3 +60,26 @@ bool nk_orient_ios_corners(void *uiwindow, float *left, float *right)
     }
     return false;
 }
+
+bool nk_orient_ios_fit(void *uiwindow)
+{
+    UIWindow *window = (__bridge UIWindow *)uiwindow;
+    UIView *view = window.rootViewController.view;
+    if (!window.windowScene || !view) return false;
+    bool changed = false;
+    const CGRect scene = window.windowScene.coordinateSpace.bounds;
+    if (scene.size.width > 0 && !CGSizeEqualToSize(window.bounds.size, scene.size))
+    {
+        NSLog(@"nanokit: window %@ made to fit %@", NSStringFromCGRect(window.frame), NSStringFromCGRect(scene));
+        window.frame = scene;
+        changed = true;
+    }
+    if (!CGRectEqualToRect(view.frame, window.bounds))
+    {
+        NSLog(@"nanokit: view %@ made to fit %@", NSStringFromCGRect(view.frame), NSStringFromCGRect(window.bounds));
+        view.frame = window.bounds;
+        changed = true;
+    }
+    if (changed) { [view setNeedsLayout]; [view layoutIfNeeded]; }
+    return changed;
+}

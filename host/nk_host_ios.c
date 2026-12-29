@@ -465,6 +465,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
     host_t *h = appstate;
     if (h->background) return SDL_APP_CONTINUE;
+    void *fit = SDL_GetPointerProperty(SDL_GetWindowProperties(h->win), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
+    if (fit && nk_orient_ios_fit(fit)) { h->dirty = true; }
     if (h->frames > 0 && h->taps_sent < h->ntap && SDL_GetTicks() >= h->taps_from)
     {
         int i = h->taps_sent;

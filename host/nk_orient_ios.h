@@ -31,6 +31,10 @@ bool nk_orient_ios_request(void *uiwindow, const char *name);
    window's own buttons in the corner (iOS 26 on; false before that). */
 bool nk_orient_ios_corners(void *uiwindow, float *left, float *right);
 
+/* Makes the window as large as its scene, and its view as large as the window: SDL sizes them by an orientation that can be out of date
+ * when the app starts, or comes back, with the device on its side. True if something had the wrong size. */
+bool nk_orient_ios_fit(void *uiwindow);
+
 #ifdef __cplusplus
 }
 #endif

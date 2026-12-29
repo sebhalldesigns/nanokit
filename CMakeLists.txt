@@ -102,4 +102,10 @@ endif()
 if(NANOKIT_BUILD_EXAMPLES)
     # The demo app (testpage, gallery, viewport with a spinning WebGPU cube).
     nanokit_add_app(nk_demo UI examples/pages ENTRY testpage.html SOURCES examples/demo_app.c examples/cube.c)
+
+    # A 3D scene drawn straight into the window, under an HTML panel.
+    nanokit_add_app(nk_scene UI examples/scene DISPLAY_NAME "nanokit scene" PLIST_EXTRA examples/scene-Info.plist.in SOURCES examples/scene.c)
+    if(NANOKIT_AUDIO)
+        target_compile_definitions(nk_scene PRIVATE SCENE_AUDIO=1)
+    endif()
 endif()

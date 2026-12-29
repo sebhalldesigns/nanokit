@@ -1,0 +1,5 @@
+    <!-- iPad: a mouse or trackpad comes as one, not as touches -->
+    <key>UIApplicationSupportsIndirectInputEvents</key>
+    <true/>
+    <key>GCSupportsControllerUserInteraction</key>
+    <true/>

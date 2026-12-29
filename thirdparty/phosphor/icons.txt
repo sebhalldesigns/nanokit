@@ -119,6 +119,7 @@ cpu e610
 credit-card e1d2
 crosshair e1d6
 crosshair-simple e1d8
+cube e1da
 currency-circle-dollar e54c
 currency-dollar e550
 currency-eur e554
@@ -306,6 +307,7 @@ speaker-simple-high e450
 speaker-simple-slash e456
 speaker-slash e45a
 speedometer ee74
+sphere ee66
 square e45e
 square-split-horizontal e870
 squares-four e464
@@ -344,6 +346,7 @@ train e496
 trash e4a6
 trash-simple e4a8
 tray e4aa
+tree e6da
 trend-down e4ac
 trend-up e4ae
 trophy e67e

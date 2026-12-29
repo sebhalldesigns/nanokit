@@ -377,3 +377,6 @@ train
 bus
 bicycle
 boat
+cube
+tree
+sphere

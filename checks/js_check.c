@@ -143,6 +143,25 @@ int main(int argc, char **argv)
                "var r = h.getBoundingClientRect(); ck(r.left === 30 && r.width === 50 && r.bottom === 20, 'rect ' + JSON.stringify(r));", "check6");
     if (!nk_touch_action_none_at(40, 10) || nk_touch_action_none_at(200, 90)) { g_fail++; printf("  touch-action\n"); }
 
+    /* ---- page 4: nothing of the page before is left, and a second page hears of the safe area ---- */
+    static const char page4[] = "<html><head><title>T</title><style>@font-face{font-family:Mine;src:url(none.ttf)} #a{height:10px;opacity:0;transition:opacity 30ms;font-family:Mine,Inter} .on{opacity:1}"
+        "</style></head><body><div id=\"a\"></div><img id=\"i\" src=\"none.png\" style=\"width:20px;height:20px\">"
+        "<script>function ck(c, m) { if (!c) nanokit.call('check', 'FAIL ' + m); } var a = document.getElementById('a'), ends = 0, safe = null;"
+        "a.addEventListener('transitionend', function () { ends++; }); nanokit.on('safearea', function (s) { safe = s; });</script></body></html>";
+    for (int round = 0; round < 2; round++)
+    {
+        if (!nk_load_html(page4, sizeof page4 - 1)) { fprintf(stderr, "load4 failed\n"); return 1; }
+        nk_js_emit("safearea", "{\"top\":7}");
+        nk_layout((float)w, (float)h);
+        nk_js_eval("a.className = 'on';", "fade");
+        nk_js_refresh();
+        for (int i = 0; i < 10; i++) { nk_tick(10.0 + round + i * 0.016); }
+        nk_js_eval("ck(ends === 1, 'transitionend ' + ends); ck(a.getBoundingClientRect().top === 0, 'title takes room');"
+                   "ck(document.getElementById('i').getBoundingClientRect().height === 20, 'img');", "check7");
+    }
+    if (!nk_load_html(page4, sizeof page4 - 1)) { return 1; }
+    nk_js_eval("ck(safe && safe.top === 7, 'safearea of a second page');", "check8");
+
     if (argc > 1)
     {
         const float clear[4] = { 1, 1, 1, 1 };

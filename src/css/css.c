@@ -528,6 +528,10 @@ static int8_t css_tag_of(const char *s, size_t n)
     {
         return (int8_t)NK_TAG_CANVAS;
     }
+    if (css_eqi(s, n, "img"))
+    {
+        return (int8_t)NK_TAG_IMG;
+    }
     if (css_eqi(s, n, "svg"))
     {
         return (int8_t)NK_TAG_SVG;
@@ -1346,6 +1350,9 @@ static css_res_t css_background(const css_tok_t *t, size_t nt, nk_decl_t *tmp, u
     return CSS_OK;
 }
 
+static nk_face_t g_faces[16];
+static uint32_t g_face_count;
+
 /* Turns one (name, value tokens) pair into longhand decls in tmp[].
    Nothing is emitted unless the whole declaration is valid. */
 /* font-family: a comma list; the first name nanokit bundles wins, anything else (sans-serif,
@@ -1408,6 +1415,14 @@ static css_res_t css_font_family(const char *v, size_t vn, nk_decl_t *tmp, uint3
         else if (strcmp(name, "inter") == 0)
         {
             found = true;
+        }
+        for (uint32_t f = 0; f < g_face_count && !found; f++)
+        {
+            if (strcmp(name, g_faces[f].family) == 0)
+            {
+                kw = g_faces[f].kw;
+                found = true;
+            }
         }
         if (found)
         {
@@ -1859,6 +1874,68 @@ static css_res_t css_media(nk_sheet_t *sheet, css_cur_t *c)
     }
 }
 
+/* The value of `name` in the body of an at-rule, without quotes; false if it isn't there. */
+static bool css_descriptor(const char *body, const char *end, const char *name, char *out, size_t size)
+{
+    size_t nn = strlen(name);
+    for (const char *p = body; p < end;)
+    {
+        while (p < end && (css_is_space(*p) || *p == ';')) { p++; }
+        const char *e = p;
+        while (e < end && *e != ';') { e++; }
+        const char *v = p + nn;
+        while (v < e && css_is_space(*v)) { v++; }
+        if ((size_t)(e - p) > nn && css_eqi(p, nn, name) && v < e && *v == ':')
+        {
+            size_t n = 0;
+            for (v++; v < e; v++)
+            {
+                if (*v == '"' || *v == '\'' || (n == 0 && css_is_space(*v))) { continue; }
+                if (n < size - 1) { out[n++] = *v; }
+            }
+            while (n > 0 && css_is_space(out[n - 1])) { n--; }
+            out[n] = '\0';
+            return n > 0;
+        }
+        p = e;
+    }
+    return false;
+}
+
+/* Cursor at '@font-face'. One that can't be used is skipped. */
+static void css_font_face(css_cur_t *c)
+{
+    const char *body = c->p;
+    char src[160], weight[16];
+    nk_face_t f = { .weight = 400 };
+    css_skip_at_rule(c);
+    while (body < c->p && *body != '{') { body++; }
+    const char *end = c->p - 1;
+    if (body >= end || g_face_count >= sizeof g_faces / sizeof g_faces[0]
+        || !css_descriptor(body + 1, end, "font-family", f.family, sizeof f.family) || !css_descriptor(body + 1, end, "src", src, sizeof src))
+    {
+        return;
+    }
+    for (char *p = f.family; *p; p++) { *p = css_lower(*p); }
+    char *url = strstr(src, "url("), *close = url ? strchr(url, ')') : NULL;
+    if (!close || (size_t)(close - url - 4) >= sizeof f.file) { return; }
+    memcpy(f.file, url + 4, (size_t)(close - url - 4));
+    if (css_descriptor(body + 1, end, "font-weight", weight, sizeof weight))
+    {
+        f.weight = strcmp(weight, "bold") == 0 ? 700 : strcmp(weight, "normal") == 0 ? 400 : atoi(weight);
+    }
+    int family = 0;
+    for (uint32_t i = 0; i < g_face_count; i++)
+    {
+        int n = g_faces[i].kw - NK_KW_FAMILY_FACE;
+        if (strcmp(g_faces[i].family, f.family) == 0) { family = n; break; }
+        if (n >= family) { family = n + 1; }
+    }
+    if (family > NK_KW_FAMILY_FACE_LAST - NK_KW_FAMILY_FACE) { return; }
+    f.kw = (uint8_t)(NK_KW_FAMILY_FACE + family);
+    g_faces[g_face_count++] = f;
+}
+
 /* One style rule. Selector text is read up to '{'; stray ';' or '}'
    are consumed and ignored. */
 static css_res_t css_rule(nk_sheet_t *sheet, css_cur_t *c, const css_media_t *media)
@@ -1914,6 +1991,17 @@ static css_res_t css_rule(nk_sheet_t *sheet, css_cur_t *c, const css_media_t *me
 ** MARK: PUBLIC FUNCTIONS
 ***************************************************************/
 
+const nk_face_t *nk_css_faces(uint32_t *count)
+{
+    *count = g_face_count;
+    return g_faces;
+}
+
+void nk_css_faces_clear(void)
+{
+    g_face_count = 0;
+}
+
 void nk_sheet_init(nk_sheet_t *sheet)
 {
     if (sheet)
@@ -1958,7 +2046,8 @@ bool nk_css_parse(nk_sheet_t *sheet, const char *src, size_t len)
                 }
                 continue;
             }
-            css_skip_at_rule(&c);
+            if (css_eqi(c.p, (size_t)(c.end - c.p) < 10 ? (size_t)(c.end - c.p) : 10, "@font-face")) { css_font_face(&c); }
+            else { css_skip_at_rule(&c); }
             continue;
         }
         if (css_rule(sheet, &c, &no_media) == CSS_FULL)

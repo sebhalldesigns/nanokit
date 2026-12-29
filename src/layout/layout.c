@@ -75,12 +75,16 @@ static const nk_resource_t *g_res;
 static size_t g_res_count;
 static NVGcontext *g_vg;
 /* Bundled fonts: [family][weight 300 400 500 600 700]; -1 = not loaded (nearest weight is used). */
-enum { FAM_TEXT, FAM_DISPLAY, FAM_ICON, FAM_ICON_FILL, FAM_COUNT };
+enum { FAM_TEXT, FAM_DISPLAY, FAM_ICON, FAM_ICON_FILL, FAM_FACE, FAM_COUNT = FAM_FACE + 4 };   /* FAM_FACE on: the page's @font-face */
 enum { WGT_COUNT = 5 };
 static int g_font[FAM_COUNT][WGT_COUNT];
 
 static struct { nk_node_t node; int image; } g_canvas[8];
 static int g_ncanvas;
+static struct { char *src; int image; } g_pictures[32];     /* <img>, as they were first painted; image 0: there is none */
+static int g_npictures;
+static struct { char *file; size_t size; int font; } g_page_fonts[16];     /* NanoVG keeps fonts for good, and their bytes with them */
+static int g_npage_fonts;
 static bool g_transparent;      /* nk_set_page_transparent */
 
 static nk_dom_t g_dom;
@@ -349,6 +353,10 @@ static int font_id(nk_node_t el)
     if (kw == NK_KW_FAMILY_ICON || kw == NK_KW_FAMILY_ICON_FILL)
     {
         fam = (kw == NK_KW_FAMILY_ICON) ? FAM_ICON : FAM_ICON_FILL;
+    }
+    else if (kw >= NK_KW_FAMILY_FACE && kw <= NK_KW_FAMILY_FACE_LAST)
+    {
+        fam = FAM_FACE + kw - NK_KW_FAMILY_FACE;
     }
     else if (kw == NK_KW_FAMILY_DISPLAY || (kw != NK_KW_FAMILY_TEXT && font_px(el) >= DISPLAY_MIN_PX))
     {
@@ -707,7 +715,7 @@ static YGNodeRef build_element(nk_node_t el)
 {
     const nk_css_value_t *disp = &g_style[el].v[NK_PROP_DISPLAY];
     if (g_dom.nodes[el].tag == NK_TAG_STYLE || g_dom.nodes[el].tag == NK_TAG_LINK ||
-        g_dom.nodes[el].tag == NK_TAG_SCRIPT ||
+        g_dom.nodes[el].tag == NK_TAG_SCRIPT || g_dom.nodes[el].tag == NK_TAG_TITLE ||
         (disp->unit == NK_UNIT_KEYWORD && disp->kw == NK_KW_DISPLAY_NONE))
     {
         return NULL;
@@ -875,6 +883,24 @@ static void field_view(const box_t *b, edit_view_t *v, float *cx, float *cy)
     v->pb = YGNodeLayoutGetPadding(y, YGEdgeBottom);
     *cx = l;
     *cy = t;
+}
+
+/* The NanoVG image of a resource, read the first time it is painted; 0 if it can't be */
+static int picture(const char *src)
+{
+    if (!src || !src[0]) { return 0; }
+    for (int i = 0; i < g_npictures; i++)
+    {
+        if (!strcmp(g_pictures[i].src, src)) { return g_pictures[i].image; }
+    }
+    char *key = g_npictures < (int)(sizeof g_pictures / sizeof g_pictures[0]) ? (char *)malloc(strlen(src) + 1) : NULL;
+    if (!key) { return 0; }
+    size_t size = 0;
+    const unsigned char *data = nk_resource(src, &size);
+    strcpy(key, src);
+    g_pictures[g_npictures].src = key;
+    g_pictures[g_npictures].image = data ? nvgCreateImageMem(g_vg, 0, (unsigned char *)data, (int)size) : 0;
+    return g_pictures[g_npictures++].image;
 }
 
 static uint32_t text_rgba(nk_node_t el)
@@ -1253,6 +1279,19 @@ static void paint_box_inner(YGNodeRef y, float ox, float oy)
         }
     }
 
+    if (g_dom.nodes[b->owner].tag == NK_TAG_IMG)
+    {
+        int image = picture(nk_dom_attr(&g_dom, b->owner, "src"));
+        float ix = x + bl, iy = yy + bt, iw = w - bl - br, ih = h - bt - bb;
+        if (image > 0)
+        {
+            nvgBeginPath(g_vg);
+            nvgRoundedRect(g_vg, ix, iy, iw, ih, fmaxf(r - bt, 0.0f));
+            nvgFillPaint(g_vg, nvgImagePattern(g_vg, ix, iy, iw, ih, 0.0f, image, 1.0f));
+            nvgFill(g_vg);
+        }
+    }
+
     if (g_dom.nodes[b->owner].tag == NK_TAG_SVG)
     {
         const nk_css_value_t *cc = &s->v[NK_PROP_COLOR];
@@ -1435,6 +1474,44 @@ bool nk_init(NVGcontext *vg, const char *font_regular, const char *font_bold)
     return g_font[FAM_TEXT][1] >= 0;
 }
 
+/* The fonts of the page's @font-face rules */
+static void load_faces(void)
+{
+    uint32_t count;
+    const nk_face_t *faces = nk_css_faces(&count);
+    for (int f = FAM_FACE; f < FAM_COUNT; f++)
+    {
+        for (int w = 0; w < WGT_COUNT; w++) { g_font[f][w] = -1; }
+    }
+    for (uint32_t i = 0; i < count; i++)
+    {
+        size_t size = 0;
+        const unsigned char *data = nk_resource(faces[i].file, &size);
+        int font = -1;
+        for (int k = 0; k < g_npage_fonts && data; k++)
+        {
+            if (g_page_fonts[k].size == size && !strcmp(g_page_fonts[k].file, faces[i].file)) { font = g_page_fonts[k].font; }
+        }
+        if (data && font < 0 && g_npage_fonts < (int)(sizeof g_page_fonts / sizeof g_page_fonts[0]))
+        {
+            unsigned char *copy = (unsigned char *)malloc(size);
+            char *name = (char *)malloc(strlen(faces[i].file) + 1);
+            if (copy && name)
+            {
+                memcpy(copy, data, size);
+                strcpy(name, faces[i].file);
+                font = nvgCreateFontMem(g_vg, name, copy, (int)size, 1);
+                g_page_fonts[g_npage_fonts].file = name;
+                g_page_fonts[g_npage_fonts].size = size;
+                g_page_fonts[g_npage_fonts++].font = font;
+            }
+            else { free(copy); free(name); }
+        }
+        int w = faces[i].weight;
+        g_font[FAM_FACE + faces[i].kw - NK_KW_FAMILY_FACE][w < 350 ? 0 : w < 450 ? 1 : w < 550 ? 2 : w < 650 ? 3 : 4] = font;
+    }
+}
+
 bool nk_add_css(const char *css, size_t len)
 {
     bool ok = nk_css_parse(&g_sheet, css, len);
@@ -1446,12 +1523,21 @@ bool nk_load_html(const char *html, size_t len)
 {
     reset_tree();
     g_ncanvas = 0;
+    for (int i = 0; i < g_npictures; i++)
+    {
+        if (g_pictures[i].image > 0) { nvgDeleteImage(g_vg, g_pictures[i].image); }
+        free(g_pictures[i].src);
+    }
+    g_npictures = 0;
+    nk_css_faces_clear();
     nk_js_page_reset();
     g_sheet.rule_count = g_base.rules;
     g_sheet.selector_count = g_base.sels;
     g_sheet.decl_count = g_base.decls;
     g_sheet.pool_used = g_base.pool;
     nk_dom_init(&g_dom);
+    memset(g_anim, 0, sizeof g_anim);   /* the numbers of its nodes start anew */
+    g_nactive = 0;
     scroll_reset_all();
     edit_reset_all();
     g_focus = NK_NODE_NONE;
@@ -1479,6 +1565,7 @@ bool nk_load_html(const char *html, size_t len)
             }
         }
     }
+    load_faces();
     g_hover = g_active = g_press = g_capture = NK_NODE_NONE;
     g_pointer_down = false;
     /* Scripts run on the finished DOM, before the first style pass, so their edits cost nothing extra. */
@@ -1489,6 +1576,7 @@ bool nk_load_html(const char *html, size_t len)
     g_root = build_element(0);
     g_laid_out = false;
     nk_trace("load: yoga tree built");
+    nk_js_page_shown();
     return ok && g_root;
 }
 

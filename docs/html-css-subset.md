@@ -3,7 +3,7 @@
 Rule: everything here must render the same in a real browser. Anything not listed is ignored (as a browser ignores unknown CSS) or not supported. Design `app/` UI against this list.
 
 ## HTML
-- Elements: `div`, `p`, `span`, `button`, `input` (`type="text"` default, `type="password"`), `textarea`, `style` (inline stylesheet), text. `html`/`head`/`body` are accepted and transparent. Unknown tags behave as `div`.
+- Elements: `div`, `p`, `span`, `button`, `input` (`type="text"` default, `type="password"`), `textarea`, `style` (inline stylesheet), text. `html`/`head`/`body` are accepted and transparent; `title` is accepted and not drawn. Unknown tags behave as `div`.
 - Attributes used: `id`, `class`, `style`; on `input`/`textarea`: `value` (input's initial value; a textarea's is its text), `placeholder`, `type`, `size` (input width in characters, default 20), `rows`/`cols` (textarea, default 2 x 20). Others are kept but unused.
 - Text fields are boxes like any other (padding, border, radius, background, `color`, `font-size`, `font-weight`, `line-height`, width/height/flex). Their size never depends on their value; give them a `width`/`flex` and (textarea) a `height`/`flex`. The text is clipped at the padding box; a textarea wraps and scrolls vertically to keep the caret in view (mouse wheel scrolls it too), an input scrolls horizontally. The placeholder is drawn in the text colour at 45 % opacity. Textarea content is raw text (entities are not decoded; a leading newline is dropped). Unlike browsers, fields inherit `font-size`/`color` like any element; the UA stylesheet sets black text on white.
 - Entities: `&amp; &lt; &gt; &quot; &apos; &nbsp; &#N; &#xN;`. Comments and doctype are skipped.
@@ -27,7 +27,7 @@ Rule: everything here must render the same in a real browser. Anything not liste
 - Fonts (all bundled, no runtime file access): Inter 4.1 in weights 300/400/500/600/700 and Inter Display (the large optical size) in the same five. `font-weight` takes `normal` (400), `bold` (700) or a number 100..900, snapped to the nearest bundled weight (<350 -> 300, <450 -> 400, <550 -> 500, <650 -> 600, else 700). Inter Display is used automatically from `font-size: 28px` up; `font-family: "Inter Display"` forces it at any size and `font-family: "Inter Text"` forces the text cut at any size. `font-family` is a comma list; the first bundled name wins and `Inter`, `sans-serif`, `system-ui` etc. mean the automatic choice.
 - Digits are tabular (every digit and math sign has the same width) and `a` is single-storey (`cv11`): both are frozen into the bundled fonts (`tools/fonts/build_fonts.py`), as nanokit does no OpenType shaping. Latin only (Basic Latin, Latin-1, Latin Extended-A, common punctuation, arrows, currency), plus Korean: Hangul comes from Pretendard (Regular, and SemiBold from weight 550 up), without any CSS. Other scripts draw nothing.
 - Units: `px`, `%`, `rem`, `em`, unitless numbers (flex, line-height), `auto`. Colours: `#rgb #rrggbb #rrggbbaa rgb() rgba()` and a few names. `var()`/custom properties: planned, not v0.
-- `@media`: width breakpoints only, `@media (min-width: 600px) { ... }`, `(max-width: 899px)`, or both joined with `and` (optionally after `screen`/`all`/`only screen`). Lengths in `px`; the width is the window width in px (points on iOS) and the rules are re-evaluated when it changes, e.g. on live resize or rotation (the page is restyled and re-laid-out only when a breakpoint is crossed). Rules of a non-matching or unsupported query (`prefers-color-scheme`, `orientation`, `or`, comma lists, em units) are dropped. No nested at-rules. Other at-rules (`@font-face`, `@keyframes`, ...) are skipped.
+- `@media`: width breakpoints only, `@media (min-width: 600px) { ... }`, `(max-width: 899px)`, or both joined with `and` (optionally after `screen`/`all`/`only screen`). Lengths in `px`; the width is the window width in px (points on iOS) and the rules are re-evaluated when it changes, e.g. on live resize or rotation (the page is restyled and re-laid-out only when a breakpoint is crossed). Rules of a non-matching or unsupported query (`prefers-color-scheme`, `orientation`, `or`, comma lists, em units) are dropped. No nested at-rules. `@font-face`: see Fonts of the page. Other at-rules (`@keyframes`, ...) are skipped.
 - Built-in UA stylesheet gives `button` default padding/border/background/hover; page CSS overrides it.
 
 ## Motion (opacity, transform, transition)
@@ -40,6 +40,12 @@ Demo: `examples/pages/motion.html`.
 
 ## Pictures (`<svg>`)
 Inline `<svg viewBox="...">` (also through `innerHTML`), a box sized by CSS; the drawing is fitted and centred in it. Drawn: `path` (all commands), `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`, `g`, with `fill`, `stroke`, widths, caps, joins, opacity and `transform` as attributes; `currentColor` is the CSS `color`. Not: text, gradients, clip paths, masks, `use`, `style`. Its shapes are not elements (no selectors, no events).
+
+## Pictures (`<img>`)
+`<img src="map.jpg">`: a JPEG or PNG from the page's resources (or its folder on disk, `nk_resources_set_dir`), read when it is first painted and stretched to the box. Give it a size: its own isn't used. At most 32 different ones a page; they are freed with the page.
+
+## Fonts of the page (`@font-face`)
+`@font-face { font-family: Name; src: url(name.ttf); font-weight: 600 }`: TrueType from the resources, one weight a file, at most 4 families. Write it before the rules that use the family.
 
 ## Icons (Phosphor)
 Phosphor Light and Phosphor Fill (MIT) are bundled as two more font families, `font-family: "Phosphor"` (Light; also `"Phosphor Light"`) and `"Phosphor Fill"`. An element whose text is exactly an icon name draws that icon at its `font-size` in its `color`:

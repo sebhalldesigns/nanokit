@@ -91,6 +91,7 @@ static const dom_tag_map_t tag_map[] = {
     {"span", KIND_NODE, NK_TAG_SPAN},
     {"button", KIND_NODE, NK_TAG_BUTTON},
     {"canvas", KIND_NODE, NK_TAG_CANVAS},
+    {"img", KIND_VOID_NODE, NK_TAG_IMG},
     {"input", KIND_VOID_NODE, NK_TAG_INPUT},
     {"textarea", KIND_STYLE, NK_TAG_TEXTAREA},
     {"svg", KIND_STYLE, NK_TAG_SVG},
@@ -99,7 +100,7 @@ static const dom_tag_map_t tag_map[] = {
     {"html", KIND_TRANSPARENT, NK_TAG_UNKNOWN},
     {"head", KIND_TRANSPARENT, NK_TAG_UNKNOWN},
     {"body", KIND_TRANSPARENT, NK_TAG_UNKNOWN},
-    {"title", KIND_TRANSPARENT, NK_TAG_UNKNOWN},
+    {"title", KIND_STYLE, NK_TAG_TITLE},
     {"meta", KIND_VOID, NK_TAG_UNKNOWN},
     {"link", KIND_VOID_NODE, NK_TAG_LINK},
     {"br", KIND_IGNORED, NK_TAG_UNKNOWN},
@@ -670,7 +671,7 @@ static bool parse_open(dom_parser_t *ps)
         /* Body is raw text up to the matching "</style" / "</script" / "</textarea", not parsed for tags.
            A textarea drops one leading newline, as in HTML. */
         size_t cb = ps->pos;
-        size_t ce = find_raw_end(s, len, cb, tag == NK_TAG_SCRIPT ? "script" : (tag == NK_TAG_TEXTAREA ? "textarea" : (tag == NK_TAG_SVG ? "svg" : "style")));
+        size_t ce = find_raw_end(s, len, cb, tag == NK_TAG_SCRIPT ? "script" : (tag == NK_TAG_TEXTAREA ? "textarea" : (tag == NK_TAG_SVG ? "svg" : tag == NK_TAG_TITLE ? "title" : "style")));
         size_t tb = cb;
         if (tag == NK_TAG_TEXTAREA && tb < ce && s[tb] == '\r') { tb++; }
         if (tag == NK_TAG_TEXTAREA && tb < ce && s[tb] == '\n') { tb++; }
@@ -969,7 +970,7 @@ bool nk_dom_set_text(nk_dom_t *dom, nk_node_t el, const char *utf8)
     }
     nk_dnode_t *n = &dom->nodes[el];
     size_t len = strlen(utf8);
-    if (n->tag == NK_TAG_TEXT || n->tag == NK_TAG_STYLE || n->tag == NK_TAG_SCRIPT || n->tag == NK_TAG_SVG)
+    if (n->tag == NK_TAG_TEXT || n->tag == NK_TAG_STYLE || n->tag == NK_TAG_SCRIPT || n->tag == NK_TAG_SVG || n->tag == NK_TAG_TITLE)
     {
         return pool_store(dom, &n->text, utf8, len);
     }

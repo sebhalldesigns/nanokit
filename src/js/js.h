@@ -44,6 +44,9 @@ enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_INPUT, EV_CHAN
 /* A new document is being loaded: drop the JS context of the old one. */
 void nk_js_page_reset(void);
 
+/* A page has been loaded: tells it what the host said before it was there (safearea). */
+void nk_js_page_shown(void);
+
 /* Run the document's <script> elements in order (inline, or src= via nk_resource).
    Creates the JS context on demand; does nothing for pages without scripts. */
 void nk_js_run_page_scripts(void);

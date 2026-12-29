@@ -79,7 +79,8 @@ typedef struct host_s
     SDL_FingerID finger; /* the finger driving the pointer (0 = none) */
     int frames;
     int ntap, taps_sent;
-    Uint64 taps_from;       /* --wait MS: none before this time */
+    Uint64 taps_from;       /* --wait MS before the first: none before this time */
+    int tap_wait[HOST_MAX_TAPS];        /* --wait MS between them: that long after the one before */
     const char *orient;     /* --orientation: requested once, after the first frame */
     float tap_x[HOST_MAX_TAPS], tap_y[HOST_MAX_TAPS];
     Uint32 tap_type[HOST_MAX_TAPS];     /* --finger: SDL_EVENT_FINGER_*; 0 = a whole tap */
@@ -305,7 +306,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--wait"))
         {
-            h->taps_from = SDL_GetTicks() + (Uint64)atoi(argv[++i]);
+            const int ms = atoi(argv[++i]);
+            if (h->ntap == 0) { h->taps_from = SDL_GetTicks() + (Uint64)ms; }
+            else if (h->ntap < HOST_MAX_TAPS) { h->tap_wait[h->ntap] = ms; }
         }
         else if (!strcmp(argv[i], "--page"))
         {
@@ -473,6 +476,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         push_finger(h, h->tap_type[i], h->tap_id[i], h->tap_x[i], h->tap_y[i]);
         if (!h->tap_type[i]) { SDL_Log("nanokit: injected tap at %.0f,%.0f", h->tap_x[i], h->tap_y[i]); }
         h->taps_sent++;
+        if (h->taps_sent < h->ntap && h->tap_wait[h->taps_sent]) { h->taps_from = SDL_GetTicks() + (Uint64)h->tap_wait[h->taps_sent]; }
     }
     if (h->frames > 0 && h->orient)
     {

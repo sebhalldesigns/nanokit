@@ -938,12 +938,15 @@ bool nk_js_eval(const char *src, const char *name)
     return eval_src(src, strlen(src), name ? name : "<eval>");
 }
 
+static char g_safearea[160];    /* the last one sent: every page needs it */
+
 bool nk_js_emit(const char *event, const char *json)
 {
     if (!event || !nk_js_init())
     {
         return false;
     }
+    if (json && !strcmp(event, "safearea") && json != g_safearea) { snprintf(g_safearea, sizeof g_safearea, "%s", json); }
     JSValue a[2] = { JS_NewString(g_ctx, event), json ? JS_NewString(g_ctx, json) : JS_NULL };
     JSValue r = JS_Call(g_ctx, g_emit, JS_UNDEFINED, 2, a);
     if (JS_IsException(r))
@@ -960,6 +963,11 @@ bool nk_js_emit(const char *event, const char *json)
 bool nk_js_refresh(void)
 {
     return nk_layout_refresh();
+}
+
+void nk_js_page_shown(void)
+{
+    if (g_safearea[0] && g_ctx) { nk_js_emit("safearea", g_safearea); }
 }
 
 void nk_js_page_reset(void)

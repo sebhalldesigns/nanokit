@@ -97,6 +97,7 @@ typedef enum
     NK_KW_ICON_MIN, NK_KW_ICON_MAX, NK_KW_ICON_RESTORE, NK_KW_ICON_CLOSE,
     NK_KW_FAMILY_AUTO, NK_KW_FAMILY_TEXT, NK_KW_FAMILY_DISPLAY,  /* font-family: Inter (auto cut) | Inter Text | Inter Display */
     NK_KW_CLIP, NK_KW_ELLIPSIS, NK_KW_CLAMP_NONE,
+    NK_KW_FAMILY_FACE, NK_KW_FAMILY_FACE_LAST = NK_KW_FAMILY_FACE + 3,  /* families of the page's own, see nk_css_faces */
     NK_KW_FAMILY_ICON, NK_KW_FAMILY_ICON_FILL, /* font-family: Phosphor | Phosphor Fill */
     NK_KW_STATIC, NK_KW_RELATIVE, NK_KW_ABSOLUTE, NK_KW_EVENTS_NONE, NK_KW_TOUCH_NONE
 } nk_kw_t;
@@ -171,6 +172,17 @@ typedef struct
 
 /* Empty the sheet (all zero, or used before: it keeps its memory for the next rules). */
 void nk_sheet_init(nk_sheet_t *sheet);
+
+/* @font-face { font-family: Name; src: url(file.ttf); font-weight: 400 }: at most 4 families, each used only by rules that come after it. */
+typedef struct
+{
+    char family[32];                /* lower-cased */
+    char file[96];                  /* a resource, TrueType */
+    int weight;                     /* 100..900 */
+    uint8_t kw;                     /* NK_KW_FAMILY_FACE + the family's number */
+} nk_face_t;
+const nk_face_t *nk_css_faces(uint32_t *count);
+void nk_css_faces_clear(void);      /* before a page's own sheets */
 
 /* Append rules parsed from CSS source. Unknown properties/values and
    at-rules are skipped silently, like a browser. Returns false only when

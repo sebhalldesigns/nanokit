@@ -48,6 +48,8 @@ static const char page[] =
     "document.querySelector('.t').textContent = 'a longer paragraph'; ck(document.querySelector('.t').textContent === 'a longer paragraph', 'text');"
     "ck(document.getElementById('pic') && document.getElementById('pic').tagName === 'IMG', 'img');"
     "ck(nanokit.call('add', {a: 2, b: 3}).sum === 5, 'call');"
+    "['down', 'move', 'up'].forEach(function (k) { document.getElementById('box').addEventListener('pointer' + k, function (e) { if (!e.isPrimary) got.push(k + e.pointerId + '@' + e.clientX); }); });"
+    "nanokit.on('fingers', function (v) { ck(got.join() === v.want, 'fingers ' + got.join()); got = []; });"
     "var threw = false; try { nanokit.call('nope'); } catch (e) { threw = true; } ck(threw, 'unknown cmd throws');"
     "nanokit.on('tick', function (v) { got.push(v.n); document.querySelector('.t').textContent = 'tick ' + v.n; });"
     "b.addEventListener('click', function (e) { n++; b.textContent = 'clicked ' + n; b.classList.add('hot'); ck(e.target === b && e.type === 'click', 'event'); });"
@@ -99,6 +101,12 @@ int main(int argc, char **argv)
                "ck(got.join() === 'down,7', 'got ' + got.join());"
                "ck(document.querySelector('.t').textContent === 'tick 7', 'emit text');"
                "nanokit.call('check', 'done');", "check2");
+    /* A second and third finger beside the pointer: their own ids, the element they came down on, and no click. */
+    nk_pointer_down(20, 20);
+    nk_finger_down(2, 150, 10); nk_finger_down(3, 160, 10); nk_finger_move(2, 190, 300);
+    nk_finger_up(3, 161, 10, false); nk_finger_up(2, 191, 300, false); nk_finger_down(NK_FINGERS + 1, 1, 1);
+    nk_js_emit("fingers", "{\"want\":\"down2@150,down,down3@160,down,move2@190,up3@161,up2@191\"}");
+    nk_pointer_cancel();
     nk_js_eval("syntax error here (", "bad.js");    /* must report, not crash */
     printf("changed flags: down=%d up=%d emit=%d emit-null=%d, add calls=%d\n", c1, c2, c3, c4, g_calls);
     if (!c2 || !c3 || g_calls != 1) { g_fail++; }

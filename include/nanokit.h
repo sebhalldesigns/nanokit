@@ -77,6 +77,12 @@ bool nk_pointer_down(float x, float y);
 bool nk_pointer_up(float x, float y);   /* press+release on the same data-action element fires the handler */
 bool nk_pointer_leave(void);
 bool nk_pointer_cancel(void);           /* the system took the touch away: like leave, and JS gets `pointercancel` */
+/* The fingers after the first, for pages that pinch: only JS hears of them, as pointer events with this pointerId
+   (2..NK_FINGERS) at the element they came down on. No click, :active or scrolling. */
+enum { NK_FINGERS = 5 };
+bool nk_finger_down(int id, float x, float y);
+bool nk_finger_move(int id, float x, float y);
+bool nk_finger_up(int id, float x, float y, bool cancelled);
 
 /* ---- Scrolling. Elements with overflow auto|scroll (overflow-x/-y too) clip their content,
    which keeps its natural size, and paint/hit-test it shifted by their scroll offset. ---- */

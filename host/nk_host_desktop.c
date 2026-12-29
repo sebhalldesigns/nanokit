@@ -391,7 +391,13 @@ static void headless_finger(const char *step)
     if (!type) { fprintf(stderr, "--finger: '%s'\n", step); return; }
     if (nk_input_finger(type, 1, (Uint64)id, x, y, 1.0f, now_ms() / 1000.0, &redraw)) { return; }
     if (type == SDL_EVENT_FINGER_DOWN && page_finger < 0) { page_finger = id; nk_pointer_move(x, y); nk_pointer_down(x, y); return; }
-    if (id != page_finger) { return; }
+    if (id != page_finger)      /* the others: their number is their pointerId */
+    {
+        if (type == SDL_EVENT_FINGER_DOWN) { nk_finger_down(id, x, y); }
+        else if (type == SDL_EVENT_FINGER_MOTION) { nk_finger_move(id, x, y); }
+        else { nk_finger_up(id, x, y, type == SDL_EVENT_FINGER_CANCELED); }
+        return;
+    }
     if (type == SDL_EVENT_FINGER_MOTION) { nk_pointer_move(x, y); return; }
     page_finger = -1;
     if (type == SDL_EVENT_FINGER_UP) { nk_pointer_up(x, y); nk_pointer_leave(); }

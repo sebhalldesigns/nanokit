@@ -1939,6 +1939,28 @@ bool nk_pointer_cancel(void)
     return (down && nk_js_pointer_cancel(n)) | changed;
 }
 
+static nk_node_t g_finger_on[NK_FINGERS + 1];       /* what each finger after the first came down on */
+
+static nk_node_t finger_target(int id)
+{
+    const nk_node_t n = id > 1 && id <= NK_FINGERS ? g_finger_on[id] : NK_NODE_NONE;
+    return n != NK_NODE_NONE && n < g_dom.node_count && g_dom.nodes[n].tag != NK_TAG_FREE ? n : NK_NODE_NONE;
+}
+
+bool nk_finger_down(int id, float x, float y)
+{
+    if (id < 2 || id > NK_FINGERS) { return false; }
+    g_finger_on[id] = element_at(x, y);
+    return nk_js_finger(EV_POINTERDOWN, g_finger_on[id], id, x, y);
+}
+
+bool nk_finger_move(int id, float x, float y) { return nk_js_finger(EV_POINTERMOVE, finger_target(id), id, x, y); }
+
+bool nk_finger_up(int id, float x, float y, bool cancelled)
+{
+    return nk_js_finger(cancelled ? EV_POINTERCANCEL : EV_POINTERUP, finger_target(id), id, x, y);
+}
+
 bool nk_pointer_leave(void)
 {
     if (nk_layout_captured() != NK_NODE_NONE) { return false; }     /* it comes back, or is let go outside */

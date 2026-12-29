@@ -77,6 +77,7 @@ typedef struct host_s
     bool tick;          /* a display refresh happened: draw at the end of this pass of the run loop */
     bool background;    /* app not visible: never touch the GPU surface */
     SDL_FingerID finger; /* the finger driving the pointer (0 = none) */
+    SDL_FingerID fingers[NK_FINGERS + 1];       /* the others on the page, from 2 */
     int frames;
     int ntap, taps_sent;
     Uint64 taps_from;       /* --wait MS before the first: none before this time */
@@ -380,11 +381,19 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     return SDL_APP_CONTINUE;
 }
 
+/* The number of a finger after the first, or 0. */
+static int extra_finger(const host_t *h, const SDL_Event *e)
+{
+    for (int i = 2; i <= NK_FINGERS; i++) { if (h->fingers[i] && h->fingers[i] == e->tfinger.fingerID) { return i; } }
+    return 0;
+}
+
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
 {
     host_t *h = appstate;
     const nk_app_def_t *app = h->app;
     float px, py;
+    int i;
     if (nk_post_dispatch(e))
     {
         h->dirty = true;
@@ -415,30 +424,40 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
         update_safe_area(h);
         h->dirty = true;
         break;
-    /* One finger drives the nanokit pointer; extra fingers on the page are ignored. */
+    /* The first finger on the page drives the nanokit pointer, the others only JS. */
     case SDL_EVENT_FINGER_DOWN:
-        if (h->finger) break;
         finger_pos(h, &e->tfinger, &px, &py);
+        if (h->finger)
+        {
+            for (int i = 2; i <= NK_FINGERS; i++)
+            {
+                if (!h->fingers[i]) { h->fingers[i] = e->tfinger.fingerID; h->dirty |= nk_finger_down(i, px, py); break; }
+            }
+            break;
+        }
         if (nk_scroll_ios_catches(px, py)) break;
         h->finger = e->tfinger.fingerID;
         h->dirty |= nk_pointer_move(px, py);
         h->dirty |= nk_pointer_down(px, py);
         break;
     case SDL_EVENT_FINGER_MOTION:
-        if (e->tfinger.fingerID != h->finger) break;
         finger_pos(h, &e->tfinger, &px, &py);
+        if ((i = extra_finger(h, e))) { h->dirty |= nk_finger_move(i, px, py); }
+        if (e->tfinger.fingerID != h->finger) break;
         h->dirty |= nk_pointer_move(px, py);
         break;
     case SDL_EVENT_FINGER_UP:
+        finger_pos(h, &e->tfinger, &px, &py);
+        if ((i = extra_finger(h, e))) { h->fingers[i] = 0; h->dirty |= nk_finger_up(i, px, py, false); }
         if (e->tfinger.fingerID != h->finger) break;
         h->finger = 0;
-        finger_pos(h, &e->tfinger, &px, &py);
         h->dirty |= nk_pointer_up(px, py);
         /* A lifted finger hovers nothing: drop :hover/:active state. */
         h->dirty |= nk_pointer_leave();
         break;
     case SDL_EVENT_FINGER_CANCELED:
         /* The system took the touch (gesture, scroll view, alert): cancel the press, no click. */
+        if ((i = extra_finger(h, e))) { h->fingers[i] = 0; h->dirty |= nk_finger_up(i, 0, 0, true); }
         if (e->tfinger.fingerID != h->finger) break;
         h->finger = 0;
         nk_pointer_cancel();

@@ -195,7 +195,7 @@ globalThis.__sweep = () => {
 globalThis.__dispatch = (ti, id, x, y, key, mods) => {
   const type = TYPES[ti];
   let stop = false;
-  const ev = { type, target: wrap(id), clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', defaultPrevented: false,
+  const ev = { type, target: wrap(id), clientX: x, clientY: y, button: 0, pointerId: key === undefined && mods || 1, isPrimary: key !== undefined || mods < 2, pointerType: 'mouse', defaultPrevented: false,
     stopPropagation() { stop = true; }, preventDefault() { this.defaultPrevented = true; } };
   if (type === 'transitionend') { ev.propertyName = key; }
   else if (key !== undefined) { ev.key = key; ev.shiftKey = !!(mods & 1); ev.ctrlKey = !!(mods & 2); ev.altKey = !!(mods & 4); ev.metaKey = false; }
@@ -1021,6 +1021,12 @@ bool nk_js_take_dirty(void)
     bool d = g_dirty;
     g_dirty = false;
     return d;
+}
+
+bool nk_js_finger(int type, nk_node_t n, int id, float x, float y)
+{
+    dispatch_ex(type, n, x, y, NULL, (unsigned)id, NULL);
+    return g_ctx && nk_layout_refresh();
 }
 
 bool nk_js_pointer_down(nk_node_t n, float x, float y)

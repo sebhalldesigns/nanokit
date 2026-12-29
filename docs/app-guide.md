@@ -61,6 +61,12 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 ## iPhone / iPad and rotation (iOS)
 Apps are universal by default: iPhone portrait, iPad all four orientations, full screen (`UIRequiresFullScreen`, so no Split View / Slide Over). Set before `nanokit_add_app` (cache or normal variables): `NK_IOS_DEVICE_FAMILY` (`"1,2"` default, `"1"` iPhone only, `"2"` iPad only), `NK_IOS_ORIENTATIONS` (iPhone, default `portrait`) and `NK_IOS_ORIENTATIONS_IPAD` (default `all`); each a list of `portrait`, `upside-down`, `landscape-left`, `landscape-right`, or `all`. On rotation the host reconfigures the surface, re-lays the page out at the new window size and re-sends `safearea`, so pages must be fluid (use `max-width` with `margin: 0 auto` for a centred column on wide screens). The iOS host takes `--orientation portrait|upside-down|landscape-left|landscape-right` as a launch argument (simulator testing: it asks UIKit for that orientation after start-up).
 
+## macOS
+`nanokit_add_app` makes an ad-hoc signed `.app` in `build/mac/bin` (Apple silicon, macOS 13+). `BUNDLE_ID` (or `NK_MAC_BUNDLE_ID`), `DISPLAY_NAME`, `VERSION` and `PLIST_EXTRA` work as on iOS. The executable inside (`myapp.app/Contents/MacOS/myapp`) takes the same flags as on Windows (`--shot` opens no window).
+- Titlebar: a page with its own window buttons (an element with `data-action="window-close"`) gets a borderless window and draws the titlebar itself, as on Windows (`app-region: drag` moves the window). Any other page gets the system titlebar with the traffic lights.
+- Text fields take the Mac shortcuts: Cmd+A/C/X/V, Option+arrows/Backspace by word, Cmd+arrows to the ends. JS `keydown` reports Cmd+letter as `ctrlKey`, so one shortcut handler serves both systems.
+- Live resize draws each frame in step with the window. While the window is covered or minimised nothing is drawn.
+
 ## Safe area (iOS)
 On iOS the page covers the whole screen (like `viewport-fit=cover` on the web), so backgrounds run under the status bar and home indicator. The host sends the insets in points as an event, on load and whenever they change: `nanokit.on('safearea', function (i) { ... })` with `i = {top, right, bottom, left}`. Pad your header and bottom bar with them, e.g. `tabbar.style.paddingBottom = Math.max(12, i.bottom) + 'px'`. Desktop hosts don't send it, so default to zero insets.
 
@@ -95,4 +101,4 @@ const nk_app_def_t *nk_app_def(void)
 add_subdirectory(libs/nanokit)
 nanokit_add_app(myapp UI ui ENTRY index.html SOURCES src/app.c)
 ```
-`cmake --preset win-clangcl` builds `myapp.exe` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY] [--type TEXT] [--key NAME] [--wait MS]`; `--wait` runs `nk_app_post` callbacks from background threads for MS milliseconds, e.g. to shoot the page after a worker reported back); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.
+`cmake --preset win-clangcl` builds `myapp.exe`, `cmake --preset mac` builds `myapp.app` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY] [--type TEXT] [--key NAME] [--wait MS]`; `--wait` runs `nk_app_post` callbacks from background threads for MS milliseconds, e.g. to shoot the page after a worker reported back); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.

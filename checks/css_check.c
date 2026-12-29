@@ -83,10 +83,10 @@ static uint32_t inl(const char *s, nk_decl_t *d)
 static void test_selectors(void)
 {
     const char *css = "div.a.b#c:hover, p > span {color: red}  a b c {x:y}  *{width:1px}"
-                      "  .k a:focus, #z{height:2px}";
-    const nk_selector_t *s = g_sheet.selectors;
+                      "  .k a:visited, #z{height:2px}";
     nk_sheet_init(&g_sheet);
     CHECK(nk_css_parse(&g_sheet, css, strlen(css)));
+    const nk_selector_t *s = g_sheet.selectors;
     CHECK(g_sheet.rule_count == 4);
     CHECK(g_sheet.selector_count == 5);
     CHECK(s[0].count == 1 && s[0].parts[0].tag == NK_TAG_DIV);
@@ -114,7 +114,7 @@ static void test_selectors(void)
 static void test_garbage(void)
 {
     /* Unterminated comment at EOF must not lose the rules before it. */
-    const char *css = "@media screen { div { color: red } p { width: 1px } }\n"
+    const char *css = "@media print { div { color: red } p { width: 1px } }\n"
                       "@import url(x.css);\n"
                       "} } ;; ^^^ { color: red }\n"
                       "span { bogus: 1; color: blurp; width: 3pt; height: 4px !important; }\n"
@@ -220,7 +220,7 @@ static void test_units_and_fallbacks(void)
     CHECK(g_sheet.rules[0].decl_count == 2);
 
     /* Unsupported selector items: only the valid item survives. */
-    const char *sel = "a:focus, b > c d e f g, span {margin: 0}";
+    const char *sel = "a:visited, b > c d e f g, span {margin: 0}";
     nk_sheet_init(&g_sheet);
     CHECK(nk_css_parse(&g_sheet, sel, strlen(sel)));
     CHECK(g_sheet.selector_count == 1);

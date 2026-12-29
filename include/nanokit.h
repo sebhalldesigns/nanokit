@@ -164,6 +164,9 @@ int nk_wake_ms(void);
    with "name". Hosts implement window-minimize / window-maximize / window-close etc. */
 typedef void (*nk_action_fn)(const char *action, void *user);
 void nk_set_action_handler(nk_action_fn fn, void *user);
+/* Whether the page has an element with this data-action (hosts: a page with its own window-close button draws the
+   window's titlebar itself). */
+bool nk_has_action(const char *action);
 
 /* What lies under a point, for window chrome: CSS `app-region: drag` (inherited,
    `no-drag` opts out) marks areas that should drag the window. */

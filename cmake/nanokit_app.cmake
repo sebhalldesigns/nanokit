@@ -5,6 +5,9 @@
 # nk_app_def() (see include/nk_app.h):
 #   desktop:     <target> executable with UI embedded (no runtime file access), wgpu dll next to it,
 #                GUI subsystem on Windows. Output: ${CMAKE_BINARY_DIR}/bin.
+#   macOS:       <target>.app bundle (generated Info.plist, ad-hoc signed; Apple silicon) in ${CMAKE_BINARY_DIR}/bin.
+#                BUNDLE_ID, DISPLAY_NAME, VERSION and PLIST_EXTRA as for iOS (NK_MAC_BUNDLE_ID instead of
+#                NK_IOS_BUNDLE_ID).
 #   Emscripten:  WASM module + static site (UI, glue, wasm) in ${CMAKE_BINARY_DIR}/www.
 #   iOS:         <target>.app bundle (generated Info.plist: portrait, full screen, launch screen).
 #                BUNDLE_ID defaults to ${NK_IOS_BUNDLE_ID} or com.example.<target>; DISPLAY_NAME to
@@ -58,13 +61,8 @@ function(nanokit_add_app target)
         return()
     endif()
 
-    if(IOS)
-        _nanokit_ios_app(${target})
-        return()
-    endif()
-
-    if(NOT WIN32)
-        message(FATAL_ERROR "nanokit_add_app: only Windows desktop, iOS and Emscripten are supported so far")
+    if(NOT WIN32 AND NOT APPLE)
+        message(FATAL_ERROR "nanokit_add_app: only Windows and macOS desktop, iOS and Emscripten are supported so far")
     endif()
     target_link_libraries(${target} PRIVATE nanokit_host)
     # Entry page name for the host (the host reads it as `nk_app_entry`).
@@ -72,10 +70,72 @@ function(nanokit_add_app target)
         CONTENT "const char *const nk_app_entry = \"${A_ENTRY}\";\n")
     target_sources(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${target}_entry.c)
     nk_embed_resources(${target} NAME app_res DIR ${A_UI})
-    target_link_options(${target} PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
-    add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NK_WGPU_DLL} $<TARGET_FILE_DIR:${target}>)
+    if(IOS)
+        _nanokit_ios_app(${target})
+    elseif(APPLE)
+        _nanokit_mac_app(${target})
+    else()
+        target_link_options(${target} PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+        nk_copy_wgpu_dll(${target})
+    endif()
 endfunction()
+
+# Windows: wgpu is a DLL, needed next to the executable. Linked in statically elsewhere.
+function(nk_copy_wgpu_dll target)
+    if(WIN32)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NK_WGPU_DLL} $<TARGET_FILE_DIR:${target}>)
+    endif()
+endfunction()
+
+# The Info.plist values both Apple platforms have (reads the caller's parsed A_* variables, sets NK_PLIST_*).
+macro(_nanokit_plist_common target default_bundle_id)
+    set(NK_PLIST_EXECUTABLE ${target})
+    if(A_BUNDLE_ID)
+        set(NK_PLIST_BUNDLE_ID ${A_BUNDLE_ID})
+    elseif(NOT "${default_bundle_id}" STREQUAL "")
+        set(NK_PLIST_BUNDLE_ID ${default_bundle_id})
+    else()
+        string(REPLACE "_" "-" NK_PLIST_BUNDLE_ID "com.example.${target}")
+    endif()
+    set(NK_PLIST_DISPLAY_NAME ${target})
+    if(A_DISPLAY_NAME)
+        set(NK_PLIST_DISPLAY_NAME ${A_DISPLAY_NAME})
+    endif()
+    set(NK_PLIST_VERSION 0.1.0)
+    if(A_VERSION)
+        set(NK_PLIST_VERSION ${A_VERSION})
+    endif()
+    # PLIST_EXTRA: a file of extra <key>/<value> pairs (e.g. location usage strings, background modes).
+    set(NK_PLIST_EXTRA "")
+    if(A_PLIST_EXTRA)
+        cmake_path(ABSOLUTE_PATH A_PLIST_EXTRA BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE)
+        file(READ ${A_PLIST_EXTRA} NK_PLIST_EXTRA)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${A_PLIST_EXTRA})
+    endif()
+endmacro()
+
+# macOS half of nanokit_add_app.
+macro(_nanokit_mac_app target)
+    _nanokit_plist_common(${target} "${NK_MAC_BUNDLE_ID}")
+    set(NK_PLIST_MIN_OS 13.0)
+    if(CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(NK_PLIST_MIN_OS ${CMAKE_OSX_DEPLOYMENT_TARGET})
+    endif()
+    set(_plist ${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist)
+    configure_file(${NANOKIT_DIR}/cmake/mac/Info.plist.in ${_plist} @ONLY)
+    set_target_properties(${target} PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST ${_plist}
+        MACOSX_BUNDLE_GUI_IDENTIFIER ${NK_PLIST_BUNDLE_ID}
+        XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${NK_PLIST_BUNDLE_ID})
+    target_link_options(${target} PRIVATE -Wl,-dead_strip)     # wgpu's static library is mostly unused code
+    if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND codesign --force --sign - --timestamp=none $<TARGET_BUNDLE_DIR:${target}>
+            COMMENT "Ad-hoc signing ${target}.app")
+    endif()
+endmacro()
 
 # Appends a plist <key>/<array> of interface orientations to the variable named by out.
 function(_nk_plist_orientations out key list)
@@ -98,30 +158,9 @@ function(_nk_plist_orientations out key list)
     set(${out} "${${out}}${_x}" PARENT_SCOPE)
 endfunction()
 
-# iOS half of nanokit_add_app (reads the caller's parsed A_* variables).
+# iOS half of nanokit_add_app.
 macro(_nanokit_ios_app target)
-    target_link_libraries(${target} PRIVATE nanokit_host)
-    file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${target}_entry.c
-        CONTENT "const char *const nk_app_entry = \"${A_ENTRY}\";\n")
-    target_sources(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${target}_entry.c)
-    nk_embed_resources(${target} NAME app_res DIR ${A_UI})
-
-    set(NK_PLIST_EXECUTABLE ${target})
-    if(A_BUNDLE_ID)
-        set(NK_PLIST_BUNDLE_ID ${A_BUNDLE_ID})
-    elseif(NK_IOS_BUNDLE_ID)
-        set(NK_PLIST_BUNDLE_ID ${NK_IOS_BUNDLE_ID})
-    else()
-        string(REPLACE "_" "-" NK_PLIST_BUNDLE_ID "com.example.${target}")
-    endif()
-    set(NK_PLIST_DISPLAY_NAME ${target})
-    if(A_DISPLAY_NAME)
-        set(NK_PLIST_DISPLAY_NAME ${A_DISPLAY_NAME})
-    endif()
-    set(NK_PLIST_VERSION 0.1.0)
-    if(A_VERSION)
-        set(NK_PLIST_VERSION ${A_VERSION})
-    endif()
+    _nanokit_plist_common(${target} "${NK_IOS_BUNDLE_ID}")
     set(NK_PLIST_MIN_OS 16.0)
     if(CMAKE_OSX_DEPLOYMENT_TARGET)
         set(NK_PLIST_MIN_OS ${CMAKE_OSX_DEPLOYMENT_TARGET})
@@ -158,13 +197,6 @@ macro(_nanokit_ios_app target)
     if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
         set(_sim TRUE)
         set(NK_PLIST_PLATFORM iPhoneSimulator)
-    endif()
-    # PLIST_EXTRA: a file of extra <key>/<value> pairs (e.g. location usage strings, background modes).
-    set(NK_PLIST_EXTRA "")
-    if(A_PLIST_EXTRA)
-        cmake_path(ABSOLUTE_PATH A_PLIST_EXTRA BASE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} NORMALIZE)
-        file(READ ${A_PLIST_EXTRA} NK_PLIST_EXTRA)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${A_PLIST_EXTRA})
     endif()
     set(_plist ${CMAKE_CURRENT_BINARY_DIR}/${target}-Info.plist)
     configure_file(${NANOKIT_DIR}/cmake/ios/Info.plist.in ${_plist} @ONLY)

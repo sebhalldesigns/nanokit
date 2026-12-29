@@ -34,7 +34,8 @@ target_include_directories(nanovg PUBLIC nanovg)
 target_compile_definitions(nanovg PRIVATE _CRT_SECURE_NO_WARNINGS)
 
 # --- wgpu-native: prebuilt release, pinned by hash (override: -DNK_WGPU_DIR=...) ---
-# Windows: DLL + import lib. iOS: static lib, device or simulator build picked from CMAKE_OSX_SYSROOT.
+# Windows: DLL + import lib. macOS (Apple silicon): static lib. iOS: static lib, device or simulator build picked
+# from CMAKE_OSX_SYSROOT.
 set(NK_WGPU_VERSION v29.0.1.1)
 if(IOS)
     if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
@@ -44,6 +45,9 @@ if(IOS)
         set(_wgpu_asset wgpu-ios-aarch64-release.zip)
         set(_wgpu_sha e36c9913b9e5095a530fa9121c50b16a4e3dd020e1eebf601f2f47ce24d56941)
     endif()
+elseif(APPLE)
+    set(_wgpu_asset wgpu-macos-aarch64-release.zip)
+    set(_wgpu_sha a5797a37b1adf720bcd5dcffb291edbbd5b7b14be0a3874c28e6393a655a7a3e)
 else()
     set(_wgpu_asset wgpu-windows-x86_64-msvc-release.zip)
     set(_wgpu_sha 7e67d7445c42aeb85e30f88930fd8d7d83ee769e3390aeb1ada75ebf3cf78132)
@@ -58,12 +62,17 @@ else()
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(wgpu)
 endif()
-if(IOS)
+if(APPLE)
+    set(_wgpu_frameworks Metal QuartzCore Foundation CoreGraphics)
+    if(IOS)
+        list(APPEND _wgpu_frameworks UIKit)
+    endif()
+    list(TRANSFORM _wgpu_frameworks REPLACE "(.+)" "$<LINK_LIBRARY:FRAMEWORK,\\1>")
     add_library(wgpu STATIC IMPORTED GLOBAL)
     set_target_properties(wgpu PROPERTIES
         IMPORTED_LOCATION ${wgpu_SOURCE_DIR}/lib/libwgpu_native.a
         INTERFACE_INCLUDE_DIRECTORIES ${wgpu_SOURCE_DIR}/include
-        INTERFACE_LINK_LIBRARIES "$<LINK_LIBRARY:FRAMEWORK,Metal>;$<LINK_LIBRARY:FRAMEWORK,QuartzCore>;$<LINK_LIBRARY:FRAMEWORK,Foundation>;$<LINK_LIBRARY:FRAMEWORK,CoreGraphics>;$<LINK_LIBRARY:FRAMEWORK,UIKit>;objc")
+        INTERFACE_LINK_LIBRARIES "${_wgpu_frameworks};objc")
 else()
     add_library(wgpu SHARED IMPORTED GLOBAL)
     set_target_properties(wgpu PROPERTIES

@@ -10,6 +10,32 @@
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
     },
     {
+      "name": "mac",
+      "displayName": "macOS arm64, Ninja, ad-hoc signed",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0"
+      }
+    },
+    {
+      "name": "ios-sim",
+      "displayName": "iOS Simulator arm64 (on a Mac), Ninja, ad-hoc signed",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_SYSTEM_NAME": "iOS",
+        "CMAKE_OSX_SYSROOT": "iphonesimulator",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "17.0"
+      }
+    },
+    {
       "name": "web",
       "displayName": "Web (Emscripten from an existing emsdk), Ninja",
       "generator": "Ninja",
@@ -20,6 +46,8 @@
   ],
   "buildPresets": [
     { "name": "win-clangcl", "configurePreset": "win-clangcl" },
+    { "name": "mac", "configurePreset": "mac" },
+    { "name": "ios-sim", "configurePreset": "ios-sim" },
     { "name": "web", "configurePreset": "web" }
   ]
 }

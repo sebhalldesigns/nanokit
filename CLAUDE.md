@@ -10,13 +10,14 @@ nanokit is a toolkit for building web and native desktop apps from one HTML/CSS/
 
 ## Repo layout
 - `include/` public API: `nanokit.h` (umbrella), `nk_app.h` (app-hosting API: an app defines `nk_app_def()`).
-- `src/` the library (css, dom, style, layout, js, render, ...), `host/` generic desktop host (provides `main`), `web/` web glue + WASM shim.
+- `src/` the library (css, dom, style, layout, js, render, ...), `host/` generic desktop (Windows, macOS) and iOS hosts (provide `main`), `web/` web glue + WASM shim.
 - `cmake/` embed (`nk_embed_resources`), toolchains, web site assembly, `nanokit_app.cmake` (`nanokit_add_app`).
 - `examples/` `demo_app.c` + `pages/` demo UI (testpage, gallery, viewport), `gpu_demo.c`, `cube.c`. `checks/` one-off checks. `tools/` embed tool, `run-hidden.ps1`, `bmp2png.ps1`. `thirdparty/` pinned deps (see `VENDORED.md`). `docs/` app guide and HTML/CSS subset.
 
 ## Toolchain
-- clang + Ninja + CMake presets. `cmake --preset <name>` then `cmake --build --preset <name>` (presets: `win-clangcl`, `web`).
+- clang + Ninja + CMake presets. `cmake --preset <name>` then `cmake --build --preset <name>` (presets: `win-clangcl`, `mac`, `ios-sim`, `web`).
 - Native Windows: clang-cl targeting the MSVC ABI (`x86_64-pc-windows-msvc`), as wgpu-native needs it. MSYS2/MinGW clang is the wrong ABI.
+- macOS: Apple clang, Apple silicon only; apps are `.app` bundles in `build/mac/bin`. `ios-sim` builds the demo for a simulator.
 - Web: an existing emsdk (`-DNK_EMSDK`, `$EMSDK`, or `~/emsdk`); never install one for the user.
 - Must work standalone and via `add_subdirectory`: use `CMAKE_CURRENT_LIST_DIR`/`NANOKIT_DIR`, never `CMAKE_SOURCE_DIR`. Examples/checks build only at top level (`NANOKIT_BUILD_EXAMPLES`).
 
@@ -36,11 +37,12 @@ nanokit is a toolkit for building web and native desktop apps from one HTML/CSS/
 Be lean. No accumulating suites of low-value tests that slow builds. Prefer one-off checks (a throwaway script or demo run, deleted or kept as a tiny example) and keep a test only if it guards something tricky (parser edge case, layout maths) and runs well under a second. Never add a test framework dependency. Checks live in `checks/` (`--target css_check html_check style_check js_check`).
 
 ## Embedded UI
-App UI is compiled into executables by `cmake/embed.cmake` (tool `tools/embed`), wired by `nanokit_add_app`. Never load UI files by path at runtime; use `nk_set_resources` + `nk_load_resource`. Window hosts must render during OS live-resize (SDL event watch, see `host/nk_host_win.c`). JS bridge global is `nanokit.call` / `nanokit.on`.
+App UI is compiled into executables by `cmake/embed.cmake` (tool `tools/embed`), wired by `nanokit_add_app`. Never load UI files by path at runtime; use `nk_set_resources` + `nk_load_resource`. Window hosts must render during OS live-resize (SDL event watch, see `host/nk_host_desktop.c`; what differs per system is in `host/nk_window_win.c` and `nk_window_mac.m`). JS bridge global is `nanokit.call` / `nanokit.on`.
 
 ## Running and checking GUI programs
 - Never open windows on the user's real desktop, and never screen-capture it (it shows private content). Preferred: render headless/offscreen with no window at all (`nk_gpu_init(gpu, NULL, w, h)`; every nanokit app exe supports `--shot out.bmp [--size WxH] [--page p.html] [--click X,Y]`). When a real window is genuinely needed (input, resize, SDL), run it on a private hidden Windows desktop: `powershell -NoProfile -File tools/run-hidden.ps1 [-Timeout 30] <exe> [args]`.
-- Convert shots with `tools/bmp2png.ps1 in.bmp out.png` and view the PNG. Put such files in a scratch dir, not the repo.
+- macOS has no hidden desktop: use `--shot`, and an iOS simulator (`xcrun simctl`, without opening Simulator.app) for what needs a real window.
+- Convert shots with `tools/bmp2png.ps1 in.bmp out.png` (macOS: `sips -s format png in.bmp --out out.png`) and view the PNG. Put such files in a scratch dir, not the repo.
 
 ## Hard constraint
 This is a personal project, strictly separate from the user's day job. Never reuse or reference work code. The user once built a Skia/GL renderer at work: do not recreate anything from memory of it. Design nanokit from public docs and first principles. (The name "nanokit" was used for several earlier, unrelated projects; ignore any old ones.)

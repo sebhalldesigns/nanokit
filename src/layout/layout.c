@@ -1524,6 +1524,17 @@ static nk_node_t action_node(nk_node_t n)
     return NK_NODE_NONE;
 }
 
+bool nk_has_action(const char *action)
+{
+    for (nk_node_t n = 0; n < g_dom.node_count; n++)
+    {
+        if (g_dom.nodes[n].tag == NK_TAG_FREE || g_dom.nodes[n].tag == NK_TAG_TEXT) { continue; }
+        const char *a = nk_dom_attr(&g_dom, n, "data-action");
+        if (a && !strcmp(a, action)) { return true; }
+    }
+    return false;
+}
+
 /* Styles depend on hover/active state: recompute and rebuild the (small) tree. */
 static void restyle(void)
 {

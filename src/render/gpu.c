@@ -7,7 +7,7 @@
 ** Author       :  SH
 ** Created      :  2026-12-06 (YYYY-MM-DD)
 ** License      :  MIT
-** Description  :  WebGPU device + window surface (SDL3: Windows HWND, iOS Metal layer)
+** Description  :  WebGPU device + window surface (SDL3: Windows HWND, macOS/iOS Metal layer)
 **
 ***************************************************************/
 
@@ -15,9 +15,6 @@
 ** MARK: INCLUDES
 ***************************************************************/
 
-#if defined(__APPLE__)
-#include <TargetConditionals.h>
-#endif
 #include <render/gpu.h>
 #include <trace.h>
 
@@ -103,9 +100,10 @@ static void configure(nk_gpu_t *gpu)
     memset(&ce, 0, sizeof(ce));
     ce.chain.sType = (WGPUSType)WGPUSType_SurfaceConfigurationExtras;
     ce.desiredMaximumFrameLatency = 1;
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-    /* No live resize on a phone, and with one frame a slightly late one makes the next wait a whole refresh:
-       scrolling stutters, most of all in Low Power Mode. */
+#if defined(__APPLE__)
+    /* With one frame a slightly late one makes the next wait a whole refresh: scrolling stutters, most of all in
+       Low Power Mode. Phones have no live resize, and on macOS its frames are shown in step with the window
+       (host/nk_window_mac.m). */
     ce.desiredMaximumFrameLatency = 2;
 #endif
     cfg.nextInChain = &ce.chain;
@@ -219,7 +217,7 @@ bool nk_gpu_attach(nk_gpu_t *gpu, SDL_Window *window, int width, int height)
     }
 
 #if defined(__APPLE__)
-    /* Apple (iOS): wgpu presents through the CAMetalLayer of an SDL Metal view. */
+    /* Apple: wgpu presents through the CAMetalLayer of an SDL Metal view. */
     gpu->metal_view = SDL_Metal_CreateView(window);
     if (!gpu->metal_view)
     {

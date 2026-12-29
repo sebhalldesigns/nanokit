@@ -1,5 +1,5 @@
 # nanokit: HTML/CSS/JS UI toolkit for web + native desktop apps from one codebase.
-# Standalone:  cmake --preset win-clangcl ; cmake --build --preset win-clangcl
+# Standalone:  cmake --preset win-clangcl ; cmake --build --preset win-clangcl   (macOS: mac, iOS simulator: ios-sim)
 # As a subproject:  add_subdirectory(libs/nanokit)  then  nanokit_add_app(...)  (see cmake/nanokit_app.cmake)
 cmake_minimum_required(VERSION 3.25)
 project(nanokit C CXX)
@@ -63,8 +63,14 @@ nk_embed_resources(nanokit NAME nk_icon_res DIR ${NANOKIT_DIR}/thirdparty/phosph
 
 # Generic desktop host: provides main() and drives the app's nk_app_def_t (see nk_app.h).
 if(WIN32)
-    add_library(nanokit_host STATIC host/nk_host_win.c host/nk_post.c)
+    add_library(nanokit_host STATIC host/nk_host_desktop.c host/nk_window_win.c host/nk_post.c)
     target_link_libraries(nanokit_host PUBLIC nanokit)
+    set_target_properties(nanokit_host PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+elseif(APPLE AND NOT IOS)
+    enable_language(OBJC)
+    add_library(nanokit_host STATIC host/nk_host_desktop.c host/nk_window_mac.m host/nk_post.c)
+    set_source_files_properties(host/nk_window_mac.m PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(nanokit_host PUBLIC nanokit "-framework AppKit" "-framework QuartzCore")
     set_target_properties(nanokit_host PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 elseif(IOS)
     enable_language(OBJC)
@@ -75,22 +81,21 @@ elseif(IOS)
     set_target_properties(nanokit_host PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 endif()
 
-if(NANOKIT_BUILD_EXAMPLES AND NOT IOS)   # examples/checks are desktop-only for now
+if(NANOKIT_BUILD_EXAMPLES AND NOT IOS)   # these are command line programs
     # One-off checks: not part of `all`; build with --target <name>.
     file(GLOB NK_CHECKS CONFIGURE_DEPENDS checks/*.c)
     foreach(c ${NK_CHECKS})
         get_filename_component(n ${c} NAME_WE)
         add_executable(${n} EXCLUDE_FROM_ALL ${c})
         target_link_libraries(${n} PRIVATE nanokit)
-        add_custom_command(TARGET ${n} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NK_WGPU_DLL} $<TARGET_FILE_DIR:${n}>)
+        nk_copy_wgpu_dll(${n})
     endforeach()
 
     add_executable(gpu_demo examples/gpu_demo.c)
     target_link_libraries(gpu_demo PRIVATE nanokit)
-    add_custom_command(TARGET gpu_demo POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${NK_WGPU_DLL} $<TARGET_FILE_DIR:gpu_demo>)
-
+    nk_copy_wgpu_dll(gpu_demo)
+endif()
+if(NANOKIT_BUILD_EXAMPLES)
     # The demo app (testpage, gallery, viewport with a spinning WebGPU cube).
     nanokit_add_app(nk_demo UI examples/pages ENTRY testpage.html SOURCES examples/demo_app.c examples/cube.c)
 endif()

@@ -80,7 +80,7 @@ int main(int argc, char **argv)
     int w = 400, h = 200;
     if (!nk_gpu_init(&gpu, NULL, w, h)) { fprintf(stderr, "gpu init failed\n"); return 1; }
     NVGcontext *vg = nvg_wgpu_create(gpu.device, gpu.queue, gpu.format);
-    if (!nk_init(vg, "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/segoeuib.ttf")) { fprintf(stderr, "font load failed\n"); return 1; }
+    if (!nk_init(vg, NULL, NULL)) { fprintf(stderr, "font load failed\n"); return 1; }
     nk_js_register("check", cmd_check, NULL);
     nk_js_register("add", cmd_add, NULL);
     clock_t t0 = clock();

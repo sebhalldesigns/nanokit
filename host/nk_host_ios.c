@@ -339,8 +339,9 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
     /* One finger drives the nanokit pointer; extra fingers are ignored for now. */
     case SDL_EVENT_FINGER_DOWN:
         if (h->finger) break;
-        h->finger = e->tfinger.fingerID;
         finger_pos(h, &e->tfinger, &px, &py);
+        if (nk_scroll_ios_catches(px, py)) break;
+        h->finger = e->tfinger.fingerID;
         h->dirty |= nk_pointer_move(px, py);
         h->dirty |= nk_pointer_down(px, py);
         break;

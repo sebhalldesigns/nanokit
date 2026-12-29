@@ -48,6 +48,9 @@ void nk_scroll_ios_set_page_origin(float x, float y);
 /* The native scroll view's offset (frame traces). */
 float nk_scroll_ios_offset(void);
 
+/* A finger landing at (x, y) (page points) stops a list that is still moving: it is no press of what is under it. */
+bool nk_scroll_ios_catches(float x, float y);
+
 #ifdef __cplusplus
 }
 #endif

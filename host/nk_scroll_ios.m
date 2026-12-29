@@ -32,6 +32,8 @@
 ** MARK: CONSTANTS & MACROS
 ***************************************************************/
 
+#define GLIDE_S 0.07        /* a list that moved by itself this recently is still moving */
+
 /***************************************************************
 ** MARK: TYPEDEFS
 ***************************************************************/
@@ -52,6 +54,7 @@ static __weak UIView *g_host_view;
 static nk_scroll_ios_redraw_fn g_redraw;
 static void *g_redraw_user;
 static CGPoint g_origin;
+static CFTimeInterval g_glided;     /* when the list last moved by itself (deceleration, bounce) */
 
 /***************************************************************
 ** MARK: STATIC FUNCTION DEFS
@@ -119,6 +122,7 @@ static CGPoint g_origin;
     {
         return;
     }
+    if (!self.tracking) { g_glided = CACurrentMediaTime(); }
     /* Not clamped by nanokit: overscroll (rubber band) shows as shifted content. */
     float along = (float)(self.across ? self.contentOffset.x : self.contentOffset.y);
     if (nk_scroll_set(self.handle, self.across ? along : self.cross, self.across ? self.cross : along) && g_redraw)
@@ -189,4 +193,10 @@ void nk_scroll_ios_set_page_origin(float x, float y)
 float nk_scroll_ios_offset(void)
 {
     return g_proxy ? (float)(g_proxy.across ? g_proxy.contentOffset.x : g_proxy.contentOffset.y) : 0.0f;
+}
+
+bool nk_scroll_ios_catches(float x, float y)
+{
+    return g_proxy && g_proxy.handle >= 0 && CACurrentMediaTime() - g_glided < GLIDE_S &&
+           CGRectContainsPoint(g_proxy.frame, CGPointMake(x + g_origin.x, y + g_origin.y));
 }

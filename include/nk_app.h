@@ -67,6 +67,11 @@ struct nk_gpu_want_t
     /* For the draw hook, kept at the window's size: */
     WGPUTextureFormat depth_format;     /* a depth buffer; 0 = none */
     int samples;                        /* 4 = multisampled; 0 or 1 = not */
+
+    /* Windows: present through the window's own swapchain instead of a DirectComposition one. For games: full screen
+       it can go to the display without the compositor (less delay, variable refresh rate). The price: while the window
+       is being resized its contents stretch for a moment. */
+    bool window_swapchain;
 };
 
 /* Where the draw hook draws: the window itself. */
@@ -172,11 +177,32 @@ typedef struct nk_pad_event_t
     double t;
 } nk_pad_event_t;
 
+/* How frames get to the screen (nk_app_set_present). */
+typedef enum
+{
+    NK_PRESENT_VSYNC,           /* each frame waits for the display: no tearing, its refresh rate at most. The default */
+    NK_PRESENT_LATEST,          /* never waits, and the display shows the newest frame: no tearing, less delay, frames
+                                   nobody sees. Windows */
+    NK_PRESENT_NOW              /* never waits, shown at once: tears, except on a variable refresh rate display (G-Sync,
+                                   FreeSync) kept a little under its fastest rate with max_fps. Windows (where the
+                                   system allows tearing) and macOS */
+} nk_present_mode_t;
+typedef struct nk_present_t
+{
+    nk_present_mode_t mode;
+    int queue;                  /* frames that may wait to be shown, 1..3: 1 = least delay, 2 = CPU and GPU can work at
+                                   the same time (a higher rate when both are busy); 0 = the platform's default */
+    float max_fps;              /* a limit for an app that animates, in any mode; 0 = none */
+} nk_present_t;
+
 /* Every hook is optional (NULL = none). */
 typedef struct nk_app_def_t
 {
     const char *title;
     int width, height;                      /* initial window size (0 = 900x600) */
+    /* Windows: a page unit is a pixel times the scaling of the monitor the window is on (150 %: 1.5 device pixels), as in
+       browsers and always on macOS and iOS. Off, a page unit is a device pixel whatever the scaling. */
+    bool scale_page;
     void *user_data;
 
     /* Register JS commands (nk_js_register) and start the app's core. Desktop and web. */
@@ -196,8 +222,9 @@ typedef struct nk_app_def_t
     /* Desktop and iOS: each frame, draw straight into the window, under the page. Submit any passes of your own; the
        last ones must leave the whole window (target->resolve, else target->color) drawn, as nothing clears it. nanokit
        then draws the page over it, transparent wherever html, body and the elements have no background. No texture in
-       between, no copy. Return true to keep animating: one frame per display refresh, up to 120 Hz; false draws the
-       next one when something changes or on nk_app_redraw. */
+       between, no copy. Return true to keep animating: one frame per display refresh, whatever its rate, unless
+       nk_app_set_present says otherwise; false draws the next one when something changes or on nk_app_redraw. Not
+       called while the window is minimised or covered. */
     bool (*draw)(const nk_app_gpu_t *gpu, const nk_app_target_t *target, void *user_data);
 
     /* Desktop: a left-button drag that started inside a <canvas>; dx, dy in page units. */
@@ -242,6 +269,20 @@ void nk_app_redraw(void);
    button goes to canvas_mouse. Off again with false, e.g. on Escape; the system suspends it while the window isn't
    active. False if it could not be done. */
 bool nk_app_capture_mouse(bool on);
+
+/* UI thread, from gpu_init on, at any time (a vsync setting, a frame limit). False if the display can't do the mode: it
+   is vsync then. iOS: always vsync, and only the mode counts. */
+bool nk_app_set_present(const nk_present_t *present);
+bool nk_app_can_present(nk_present_mode_t mode);
+
+/* Refresh rate in Hz of the display the window is on; 0 if unknown. */
+float nk_app_refresh_rate(void);
+
+/* Borderless full screen on the window's display, and back to the window as it was, once the current event or frame is
+   done with. The page can do the same with data-action="window-fullscreen", and gets the event "fullscreen" (true or
+   false) after every change. iOS apps always fill the screen. */
+void nk_app_set_fullscreen(bool on);
+bool nk_app_is_fullscreen(void);
 
 /* Rumble a controller for ms milliseconds, strengths 0..1. False if it can't. */
 bool nk_app_pad_rumble(int id, float low, float high, int ms);

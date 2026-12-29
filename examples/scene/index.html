@@ -8,13 +8,23 @@
   <canvas id="view"></canvas>
   <div class="hud" id="hud">
     <div class="panel">
-      <div class="title">Scene</div>
+      <div class="row" id="bar">
+        <div class="title">Scene</div>
+        <div class="row desktop">
+          <div class="win" data-action="window-minimize">_</div>
+          <div class="win" data-action="window-close">X</div>
+        </div>
+      </div>
       <div class="row"><div class="dim">Frames per second</div><div id="fps">-</div></div>
       <div class="row"><div class="dim">GPU</div><div id="gpu"></div></div>
       <div class="row">
         <div class="btn wide" id="play">Pause</div>
         <div class="btn" id="less">-</div>
         <div class="btn" id="more">+</div>
+      </div>
+      <div class="row desktop">
+        <div class="btn wide" id="present">Vsync</div>
+        <div class="btn wide" data-action="window-fullscreen">Full screen</div>
       </div>
       <div class="dim">Lamp -/+. The list scrolls while other fingers work the scene.</div>
       <div class="list" id="list"></div>

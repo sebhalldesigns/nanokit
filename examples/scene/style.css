@@ -14,3 +14,6 @@ canvas{flex:1}
 .list{height:150px;overflow:auto;border-radius:8px;background-color:rgba(255,255,255,0.06)}
 .item{padding:7px 10px}
 input{height:34px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);color:#eceef2;background-color:rgba(0,0,0,0.3)}
+#bar{app-region:drag}
+.win{width:28px;height:28px;line-height:28px;text-align:center;border-radius:6px;app-region:no-drag}
+.win:hover{background-color:rgba(255,255,255,0.15)}

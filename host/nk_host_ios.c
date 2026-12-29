@@ -240,6 +240,18 @@ void nk_host_request_redraw(void)
     g_host.dirty = true;
 }
 
+/* UIKit's display link paces the frames, and the app always fills the screen. */
+bool nk_app_set_present(const nk_present_t *present) { return present->mode == NK_PRESENT_VSYNC; }
+bool nk_app_can_present(nk_present_mode_t mode) { return mode == NK_PRESENT_VSYNC; }
+void nk_app_set_fullscreen(bool on) { (void)on; }
+bool nk_app_is_fullscreen(void) { return true; }
+
+float nk_app_refresh_rate(void)
+{
+    const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+    return m ? m->refresh_rate : 0.0f;
+}
+
 void nk_app_redraw(void)
 {
     g_host.dirty = true;

@@ -62,6 +62,7 @@ static unsigned g_buttons;              /* mouse buttons the canvas has: bit SDL
 static bool g_page_press;               /* the left button went down on the page */
 static char g_mouse_canvas[MAX_ID];     /* canvas of the press, or under the pointer; "" = none */
 static bool g_touch_mouse;              /* made_up: that finger or pen is on a canvas */
+static float g_unit = 1.0f;             /* page units per unit of the window */
 static char g_drag_canvas[MAX_ID];      /* canvas_drag: where the left button went down */
 
 static bool g_key_down[SDL_SCANCODE_COUNT];     /* the app was told */
@@ -200,6 +201,8 @@ static bool mouse_pinch(const SDL_PinchFingerEvent *e, bool *redraw)
     }
     float x, y;
     SDL_GetMouseState(&x, &y);
+    x *= g_unit;
+    y *= g_unit;
     const char *c = captured() ? "" : nk_canvas_at(x, y);
     if (!g_app->canvas_mouse || !c) { return false; }
     *redraw |= send_mouse((nk_mouse_t){ .kind = NK_MOUSE_PINCH, .x = x, .y = y, .scale = e->scale }, c, e->timestamp);
@@ -284,6 +287,30 @@ void nk_input_set_clock(double clock)
     g_clock = clock;
 }
 
+void nk_input_to_page(SDL_Event *e, float unit)
+{
+    g_unit = unit;
+    if (unit == 1.0f) { return; }
+    if (e->type == SDL_EVENT_MOUSE_MOTION)
+    {
+        e->motion.x *= unit;
+        e->motion.y *= unit;
+        if (captured()) { return; }     /* what the mouse counted, no distance on the screen */
+        e->motion.xrel *= unit;
+        e->motion.yrel *= unit;
+    }
+    else if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN || e->type == SDL_EVENT_MOUSE_BUTTON_UP)
+    {
+        e->button.x *= unit;
+        e->button.y *= unit;
+    }
+    else if (e->type == SDL_EVENT_MOUSE_WHEEL)
+    {
+        e->wheel.mouse_x *= unit;
+        e->wheel.mouse_y *= unit;
+    }
+}
+
 void nk_input_start_gamepads(void)
 {
     if (g_app->gamepad && !SDL_InitSubSystem(SDL_INIT_GAMEPAD))
@@ -345,7 +372,7 @@ bool nk_input_event(const SDL_Event *e, bool *redraw)
         /* Fingers on a trackpad are no positions in the window (and have none) */
         int w, h;
         if (!e->tfinger.windowID || !g_win || !SDL_GetWindowSize(g_win, &w, &h)) { return false; }
-        return nk_input_finger(e->type, e->tfinger.touchID, e->tfinger.fingerID, e->tfinger.x * (float)w, e->tfinger.y * (float)h,
+        return nk_input_finger(e->type, e->tfinger.touchID, e->tfinger.fingerID, e->tfinger.x * (float)w * g_unit, e->tfinger.y * (float)h * g_unit,
                                e->tfinger.pressure, event_time(e->tfinger.timestamp), redraw);
     }
     case SDL_EVENT_MOUSE_BUTTON_DOWN:

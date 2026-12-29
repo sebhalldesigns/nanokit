@@ -22,7 +22,8 @@ set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
 set(SDL_OPENGL OFF CACHE BOOL "" FORCE)
 set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
 set(SDL_VULKAN OFF CACHE BOOL "" FORCE)
-set(SDL_DIRECTX OFF CACHE BOOL "" FORCE)
+# DirectInput: Windows controllers that are no Xbox ones (header and system library, no renderer)
+set(SDL_DIRECTX ${NANOKIT_GAMEPAD} CACHE BOOL "" FORCE)
 add_subdirectory(sdl EXCLUDE_FROM_ALL)
 
 # --- Yoga: flexbox layout ---

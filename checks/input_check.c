@@ -175,6 +175,12 @@ int main(void)
     key(NK_CODE_A, true); key(NK_CODE_A, false);
     CHECK(GOT("+4 -4"));
 
+    /* Windows with a scaled page (150 %): the window's pixels become page units. */
+    SDL_Event e = { .motion = { .type = SDL_EVENT_MOUSE_MOTION, .x = 600, .y = 450, .xrel = 3 } };
+    nk_input_to_page(&e, 1.0f / 1.5f);
+    CHECK(e.motion.x > 399.9f && e.motion.x < 400.1f && e.motion.y > 299.9f && e.motion.y < 300.1f && e.motion.xrel > 1.9f && e.motion.xrel < 2.1f);
+    nk_input_to_page(&e, 1.0f);
+
     /* An app without these hooks: everything is the page's, as before. */
     nk_app_def_t plain = { .canvas_drag = on_drag };
     nk_input_init(&plain, NULL, 0.0);

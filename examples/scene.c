@@ -11,7 +11,7 @@
 **                 with an HTML panel over it (scene/): touch, mouse, keyboard,
 **                 controller and, when built with NANOKIT_AUDIO, a click sound.
 **                 Drag orbits, two fingers pan, zoom and turn; WASD or the left
-**                 stick moves; M captures the mouse, Escape lets it go; Space
+**                 stick moves; M captures the mouse, Escape lets it go; F11 is full screen; Space
 **                 pauses, and a paused scene is only drawn when something changes.
 **                 Env SCENE_TRACE=1 logs the input.
 **
@@ -256,6 +256,7 @@ static bool on_key(const nk_key_event_t *k, void *user)
     if (!k->down || k->repeat) { return true; }
     if (k->code == NK_CODE_SPACE) { set_playing(!g_playing); }
     if (k->code == NK_CODE_M) { g_captured = nk_app_capture_mouse(!g_captured); }
+    if (k->code == NK_CODE_F1 + 10 || (k->code == NK_CODE_ENTER && (k->mods & NK_MOD_ALT))) { nk_app_set_fullscreen(!nk_app_is_fullscreen()); }
     if (k->code == NK_CODE_ESCAPE) { nk_app_capture_mouse(false); g_captured = false; }
     return true;
 }
@@ -305,6 +306,22 @@ static const char *cmd_lamp(const char *args, void *user)
     return NULL;
 }
 
+/* The next way to show frames that this display can do: vsync, newest frame, at once (a little under the refresh rate,
+   for variable refresh). */
+static const char *cmd_present(const char *args, void *user)
+{
+    static const char *const names[] = { "\"Vsync\"", "\"Latest\"", "\"Now\"" };
+    static int mode = NK_PRESENT_VSYNC;
+    (void)user;
+    if (atoi(args))
+    {
+        do { mode = (mode + 1) % 3; } while (!nk_app_can_present((nk_present_mode_t)mode) && mode != NK_PRESENT_VSYNC);
+        float hz = nk_app_refresh_rate();
+        nk_app_set_present(&(nk_present_t){ .mode = (nk_present_mode_t)mode, .max_fps = mode == NK_PRESENT_NOW && hz > 0.0f ? hz * 0.97f : 0.0f });
+    }
+    return names[mode];
+}
+
 static const char *cmd_gpu(const char *args, void *user)
 {
     (void)args; (void)user;
@@ -319,6 +336,7 @@ static void app_init(void *user)
     g_trace = getenv("SCENE_TRACE") != NULL;
     nk_js_register("scene.play", cmd_play, NULL);
     nk_js_register("scene.lamp", cmd_lamp, NULL);
+    nk_js_register("scene.present", cmd_present, NULL);
     nk_js_register("scene.gpu", cmd_gpu, NULL);
 }
 
@@ -330,6 +348,15 @@ static void app_gpu_init(const nk_app_gpu_t *gpu, void *user)
     snprintf(g_gpu_text, sizeof g_gpu_text, "{\"astc\":%d,\"bc\":%d,\"timestamps\":%d,\"textures\":%u}",
              (int)wgpuDeviceHasFeature(gpu->device, k_features[0]), (int)wgpuDeviceHasFeature(gpu->device, k_features[1]),
              (int)wgpuDeviceHasFeature(gpu->device, k_features[2]), limits.maxSampledTexturesPerShaderStage);
+
+    WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
+    if (g_trace && wgpuAdapterGetInfo(gpu->adapter, &info) == WGPUStatus_Success)
+    {
+        fprintf(stderr, "scene: %.*s, backend %d, %.0f Hz, modes%s%s%s, %s\n", (int)info.device.length, info.device.data, (int)info.backendType, (double)nk_app_refresh_rate(),
+                nk_app_can_present(NK_PRESENT_VSYNC) ? " vsync" : "", nk_app_can_present(NK_PRESENT_LATEST) ? " latest" : "",
+                nk_app_can_present(NK_PRESENT_NOW) ? " now" : "", g_gpu_text);
+        wgpuAdapterInfoFreeMembers(info);
+    }
 
     WGPUShaderSourceWGSL src = WGPU_SHADER_SOURCE_WGSL_INIT;
     src.code = SV(k_wgsl);
@@ -434,12 +461,12 @@ static bool app_draw(const nk_app_gpu_t *gpu, const nk_app_target_t *target, voi
 /* Twice a second: what the panel shows. */
 static bool app_frame(const nk_app_gpu_t *gpu, float dpr, double t, void *user)
 {
-    (void)gpu; (void)dpr; (void)user;
+    (void)gpu; (void)user;
     g_frames++;
     if (t - g_stats_t >= 0.5)
     {
         char json[64];
-        snprintf(json, sizeof json, "{\"fps\":%.0f}", (double)g_frames / (t - g_stats_t));
+        snprintf(json, sizeof json, "{\"fps\":%.0f,\"dpr\":%.2f}", (double)g_frames / (t - g_stats_t), (double)dpr);
         if (g_trace) { fprintf(stderr, "scene: %s\n", json); }
         g_frames = 0;
         g_stats_t = t;
@@ -461,12 +488,14 @@ const nk_app_def_t *nk_app_def(void)
         .limits = { .maxSampledTexturesPerShaderStage = 48 },
         .depth_format = WGPUTextureFormat_Depth32Float,
         .samples = 4,
+        .window_swapchain = true,
     };
     static const nk_app_def_t def =
     {
         .title = "nanokit scene",
         .width = 1100,
         .height = 700,
+        .scale_page = true,
         .init = app_init,
         .gpu_want = &want,
         .gpu_init = app_gpu_init,

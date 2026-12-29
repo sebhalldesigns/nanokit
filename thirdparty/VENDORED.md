@@ -1,7 +1,7 @@
 # Vendored dependencies (trimmed: no tests, docs, examples, other-language bindings)
 | dir | upstream | commit / version | notes |
 |---|---|---|---|
-| sdl | github.com/libsdl-org/SDL | release-3.4.8 (d9d5536704d5) | built static, window/events only; src/hidapi reduced to the disabled-stub SDL_hidapi.c (GPL3 license file and platform code removed, joystick+hidapi off) |
+| sdl | github.com/libsdl-org/SDL | release-3.4.8 (d9d5536704d5) | built static, window/events only; src/hidapi reduced to the disabled-stub SDL_hidapi.c (GPL3 license file and platform code removed, hidapi off); audio and joystick only with NANOKIT_AUDIO and NANOKIT_GAMEPAD (the latter turns SDL_DIRECTX on, for DirectInput) |
 | yoga | github.com/facebook/yoga | v3.2.2 (8e31207cf5d5) | `yoga/` sources + LICENSE only |
 | nanovg | github.com/memononen/nanovg | ce3bf745eb2d | nanovg.c/h, fontstash.h, stb_*.h; GL backend dropped, WebGPU backend is ours |
 | wgpu-native | github.com/gfx-rs/wgpu-native | v29.0.1.1 | prebuilt, fetched by CMake, SHA256-pinned (Windows x86_64 msvc DLL; macOS aarch64 static lib; iOS aarch64 device and simulator static libs) |

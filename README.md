@@ -8,7 +8,7 @@ add_subdirectory(libs/nanokit)
 nanokit_add_app(myapp UI ui ENTRY index.html SOURCES src/app.c)   # src/app.c defines nk_app_def()
 ```
 
-Build standalone (demo app + checks): `cmake --preset win-clangcl` then `cmake --build --preset win-clangcl` (Windows, clang-cl); `cmake --preset web` for the Emscripten build (needs an existing emsdk).
+Build standalone (demo app + checks): `cmake --preset win-clangcl` then `cmake --build --preset win-clangcl` (Windows, clang-cl); `cmake --preset mac` (Apple silicon) and `cmake --preset ios-sim` (iOS simulator) on a Mac; `cmake --preset web` for the Emscripten build (needs an existing emsdk).
 
 - [docs/app-guide.md](docs/app-guide.md): writing a UI, hosting an app, checking your work
 - [docs/html-css-subset.md](docs/html-css-subset.md): the supported HTML/CSS/JS subset

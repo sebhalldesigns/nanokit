@@ -49,6 +49,10 @@ void nk_input_set_clock(double clock);
 /* Start looking for controllers if the app has a gamepad hook (slow, so after the first frame). */
 void nk_input_start_gamepads(void);
 
+/* Turn a mouse event's positions from the window's units into page units, `unit` page units each (1 except on Windows with
+   a scaled page). Before anything else sees the event. */
+void nk_input_to_page(SDL_Event *e, float unit);
+
 /* Offer an event to the app. True: it was the app's, the page must not see it. *redraw is set when a frame is
    needed (never cleared). */
 bool nk_input_event(const SDL_Event *e, bool *redraw);

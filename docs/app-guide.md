@@ -101,4 +101,29 @@ const nk_app_def_t *nk_app_def(void)
 add_subdirectory(libs/nanokit)
 nanokit_add_app(myapp UI ui ENTRY index.html SOURCES src/app.c)
 ```
-`cmake --preset win-clangcl` builds `myapp.exe`, `cmake --preset mac` builds `myapp.app` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY] [--type TEXT] [--key NAME] [--wait MS]`; `--wait` runs `nk_app_post` callbacks from background threads for MS milliseconds, e.g. to shoot the page after a worker reported back); `cmake --preset web` builds `www/`. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate) and `canvas_drag` (desktop). `examples/demo_app.c` is a complete example.
+`cmake --preset win-clangcl` builds `myapp.exe`, `cmake --preset mac` builds `myapp.app` (UI embedded; flags `--page`, `--touch`, `--shot out.bmp [--size WxH] [--click X,Y] [--wheel X,Y,DY] [--drag X,Y,DY] [--type TEXT] [--key NAME] [--wait MS]`; `--wait` runs `nk_app_post` callbacks from background threads for MS milliseconds, e.g. to shoot the page after a worker reported back); `cmake --preset web` builds `www/`. `--scale N` shoots at N device pixels per page unit and `--finger down|move|up|cancel,ID,X,Y` is one step of one finger. Optional hooks: `gpu_init`, `frame` (render `<canvas>` content each frame; return true to animate), `canvas_drag` (desktop), and those of the next section. `examples/demo_app.c` is a complete example.
+
+## Games and other apps that draw their own content
+`examples/scene.c` + `examples/scene/` (target `nk_scene`) uses everything here: a lit 3D scene drawn into the window with an HTML panel over it. `SCENE_TRACE=1` logs its input. The declarations in `include/nk_app.h` have the details.
+
+**Drawing (`draw`, `gpu_want`; desktop and iOS).** `draw` gets the window's own texture each frame: encode and submit your passes, then nanokit draws the page over it. There is no texture in between and no copy. Leave `html`, `body` and the elements over the scene without a background; `rgba()` backgrounds blend with it.
+- `gpu_want` lists device features and limits to raise, a depth format and a sample count. It asks, it doesn't require: what the GPU lacks is left out and limits stop at what it has, so check in `gpu_init` with `wgpuDeviceHasFeature` and `wgpuDeviceGetLimits`. The adapter is the high-performance one (`gpu->adapter`; `wgpuAdapterGetInfo` for its name).
+- Your pipelines need `gpu->format`, `gpu_want.samples` and `gpu_want.depth_format`. The format is never sRGB (CSS blends in gamma space): encode colours at the end of your shader. For HDR or post-processing draw into textures of your own and only the last pass into the target.
+- The multisampled and depth buffers follow the window's size. wgpu-native has no memoryless textures, so on Apple GPUs they take real memory: store with `Discard` all the same.
+- Return true to animate: one frame per display refresh, 120 Hz on ProMotion devices included. Return false and a frame is drawn only when the page or an input hook asks, or on `nk_app_redraw()`.
+
+**Page over the scene.** Put a full-size `<canvas>` first in a `position:relative` root and the interface over it in a `position:absolute; inset:0; pointer-events:none` layer whose panels have `pointer-events:auto`. The canvas draws nothing: it marks what belongs to the app.
+
+**Input.** A press belongs to what is on top where it starts, until it ends: elements over the canvas get theirs, the canvas the rest, at the same time with different fingers. Hooks return true to have a frame drawn.
+- `canvas_touch`: each finger with an id, began/moved/ended/cancelled, page units, time in seconds on the clock of `t` in `draw`.
+- `canvas_mouse`: buttons, movement, wheel, trackpad pinch. `nk_app_capture_mouse(true)` hides the pointer and sends only movement, unaccelerated on Windows (mouse look); let go on Escape.
+- `key`: physical keys (`NK_CODE_*`, USB HID codes), down and up, except while a text field has the focus.
+- `gamepad`: controllers, with `nk_app_pad_rumble`. Build with `-DNANOKIT_GAMEPAD=ON`; off by default so other apps stay small.
+- iPad: mouse and trackpad arrive as touches unless the Info.plist (`PLIST_EXTRA`) has `UIApplicationSupportsIndirectInputEvents`; `GCSupportsControllerUserInteraction` declares controller support. See `examples/scene-Info.plist.in`.
+
+**Window and frame rate (desktop).**
+- `nk_app_set_present`: vsync (the default), newest frame without tearing, or at once; a limit in frames per second; how many frames may queue. Ask `nk_app_can_present` what to offer in a settings page. For a G-Sync or FreeSync display use `NK_PRESENT_NOW` with `max_fps` about 3 % under `nk_app_refresh_rate()`.
+- `nk_app_set_fullscreen` or `data-action="window-fullscreen"`: borderless full screen. The page gets `nanokit.on('fullscreen', on => ...)`, e.g. to hide its titlebar.
+- Windows: `scale_page` makes a page unit follow the monitor's scaling (150 % and so on), also when the window moves to another monitor. `gpu_want.window_swapchain` lets full-screen frames skip the compositor. Both are off by default, and apps without them behave as before.
+
+**Sound.** `-DNANOKIT_AUDIO=ON` builds SDL's audio in: `#include <SDL3/SDL_audio.h>`, `SDL_InitSubSystem(SDL_INIT_AUDIO)`, `SDL_OpenAudioDeviceStream`. nanokit has no mixer. Set both options before `add_subdirectory(libs/nanokit)`.

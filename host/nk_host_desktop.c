@@ -67,6 +67,8 @@ typedef struct host_s
     bool animating; /* the app's frame hook asked for continuous rendering */
     bool redraw;    /* nk_app_redraw */
     bool skipped;   /* the last frame had no texture to draw into */
+    bool fullscreen, want_fullscreen;
+    Uint64 next;    /* nk_present_t.max_fps: when the next frame is due (SDL_GetTicksNS) */
 } host_t;
 
 /***************************************************************
@@ -81,6 +83,7 @@ static host_t g_host;
 
 /* Per-stage frame timing (ms accumulated), printed by --selftest. */
 static double g_t[5];
+static float g_shot_scale = 1.0f;   /* --scale: device pixels per page unit of --shot */
 static double now_ms(void) { return (double)SDL_GetTicksNS() / 1e6; }
 
 /* The app's own picture, which the page is then drawn over. */
@@ -102,6 +105,11 @@ static int frame(host_t *h, const char *shot)
 {
     double t0 = now_ms(), t1, t2, t3, t4;
     h->redraw = false;
+    if (h->app->draw && (SDL_GetWindowFlags(h->win) & SDL_WINDOW_MINIMIZED))
+    {
+        h->skipped = true;
+        return 0;
+    }
     static const float clear[4] = { 0.1f, 0.11f, 0.13f, 1 };
     WGPUTextureView v = nk_gpu_begin_frame(h->gpu);
     h->skipped = !v;
@@ -110,7 +118,7 @@ static int frame(host_t *h, const char *shot)
     int pw, ph;
     SDL_GetWindowSizeInPixels(h->win, &pw, &ph);
     if ((int)wgpuTextureGetWidth(h->gpu->frame_tex) != pw || (int)wgpuTextureGetHeight(h->gpu->frame_tex) != ph) { h->mismatches++; }
-    float dpr = SDL_GetWindowPixelDensity(h->win);
+    float dpr = nk_window_scale(h->win);
     nvg_wgpu_set_target(h->vg, v, h->gpu->width, h->gpu->height, h->app->draw ? NULL : clear);
     nvgBeginFrame(h->vg, h->gpu->width / dpr, h->gpu->height / dpr, dpr);
     nk_layout(h->gpu->width / dpr, h->gpu->height / dpr);
@@ -128,6 +136,60 @@ static int frame(host_t *h, const char *shot)
     g_t[0] += t1 - t0; g_t[1] += t2 - t1; g_t[2] += t3 - t2; g_t[3] += t4 - t3; g_t[4] += now_ms() - t4;
     h->frames++;
     return 1;
+}
+
+/* Page units per unit of SDL's window coordinates. */
+static float page_unit(SDL_Window *win)
+{
+    return SDL_GetWindowPixelDensity(win) / nk_window_scale(win);
+}
+
+/* max_fps: wait until the next frame is due. Before the events are read, so that it draws the newest input. */
+static void pace(host_t *h)
+{
+    float fps = h->gpu->present.max_fps;
+    if (fps <= 0.0f) { return; }
+    Uint64 now = SDL_GetTicksNS(), step = (Uint64)(1e9 / fps);
+    if (h->next < now || h->next > now + step) { h->next = now; }     /* late, or the first */
+    if (h->next > now) { SDL_DelayPrecise(h->next - now); }
+    h->next += step;
+}
+
+/* Only between frames: the window changes, and draws, before the call returns. */
+static void apply_fullscreen(host_t *h)
+{
+    if (h->fullscreen == h->want_fullscreen) { return; }
+    h->fullscreen = h->want_fullscreen;
+    if (!nk_window_set_fullscreen(h->win, h->want_fullscreen)) { fprintf(stderr, "full screen: %s\n", SDL_GetError()); }
+}
+
+/* --selftest, after the resizing: full screen and back must give the display's size and the old one; then how fast
+   each way of presenting goes. */
+static void selftest_present(host_t *h)
+{
+    static const char *const names[] = { "vsync", "latest", "now" };
+    int w0 = h->gpu->width, h0 = h->gpu->height;
+    for (int on = 1; on >= 0; on--)
+    {
+        h->want_fullscreen = on;
+        apply_fullscreen(h);
+        for (int k = 0; k < 100; k++) { SDL_PumpEvents(); SDL_Delay(10); }
+        frame(h, NULL);
+        const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(h->win));
+        printf("full screen %s: %dx%d (display %dx%d at %.2f Hz, before %dx%d), page scale %.2f\n", on ? "on" : "off", h->gpu->width, h->gpu->height,
+               m ? m->w : 0, m ? m->h : 0, m ? (double)m->refresh_rate : 0.0, w0, h0, (double)nk_window_scale(h->win));
+    }
+    for (int mode = NK_PRESENT_VSYNC; mode <= NK_PRESENT_NOW; mode++)
+    {
+        if (!nk_gpu_set_present(h->gpu, &(nk_present_t){ .mode = (nk_present_mode_t)mode })) { printf("present %s: not available\n", names[mode]); continue; }
+        double t0 = now_ms();
+        for (int k = 0; k < 240; k++) { SDL_PumpEvents(); frame(h, NULL); }
+        printf("present %s: %.1f frames per second\n", names[mode], 240e3 / (now_ms() - t0));
+    }
+    nk_gpu_set_present(h->gpu, &(nk_present_t){ .mode = NK_PRESENT_VSYNC, .max_fps = 50.0f });
+    double t0 = now_ms();
+    for (int k = 0; k < 100; k++) { pace(h); frame(h, NULL); }
+    printf("max_fps 50: %.1f frames per second\n", 100e3 / (now_ms() - t0));
 }
 
 static void redraw(void *user)
@@ -163,10 +225,12 @@ static SDL_HitTestResult hit_test(SDL_Window *win, const SDL_Point *p, void *use
 {
     (void)user;
     int w, h;
+    /* Nothing to drag, and a press of a captured mouse is no press on what happens to be under it. */
+    if ((SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) || SDL_GetWindowRelativeMouseMode(win)) { return SDL_HITTEST_NORMAL; }
     SDL_GetWindowSize(win, &w, &h);
     if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED))
     {
-        const int b = 6;
+        const int b = (int)(6.0f / page_unit(win));
         bool l = p->x < b, r = p->x >= w - b, t = p->y < b, bt = p->y >= h - b;
         if (t && l) { return SDL_HITTEST_RESIZE_TOPLEFT; }
         if (t && r) { return SDL_HITTEST_RESIZE_TOPRIGHT; }
@@ -177,7 +241,8 @@ static SDL_HitTestResult hit_test(SDL_Window *win, const SDL_Point *p, void *use
         if (l) { return SDL_HITTEST_RESIZE_LEFT; }
         if (r) { return SDL_HITTEST_RESIZE_RIGHT; }
     }
-    return nk_region_at((float)p->x, (float)p->y) == NK_REGION_DRAG ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
+    float unit = page_unit(win);
+    return nk_region_at((float)p->x * unit, (float)p->y * unit) == NK_REGION_DRAG ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
 }
 
 static void on_action(const char *action, void *user)
@@ -186,8 +251,10 @@ static void on_action(const char *action, void *user)
     if (!strcmp(action, "window-minimize")) { SDL_MinimizeWindow(win); }
     else if (!strcmp(action, "window-maximize"))
     {
-        if (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) { SDL_RestoreWindow(win); } else { SDL_MaximizeWindow(win); }
+        if (nk_app_is_fullscreen()) { nk_app_set_fullscreen(false); }
+        else if (SDL_GetWindowFlags(win) & SDL_WINDOW_MAXIMIZED) { SDL_RestoreWindow(win); } else { SDL_MaximizeWindow(win); }
     }
+    else if (!strcmp(action, "window-fullscreen")) { nk_app_set_fullscreen(!nk_app_is_fullscreen()); }
     else if (!strcmp(action, "window-close")) { SDL_Event q = { .type = SDL_EVENT_QUIT }; SDL_PushEvent(&q); }
 }
 
@@ -282,7 +349,8 @@ static void sync_text_input(SDL_Window *win)
     bool want = nk_focus_info(&fi);
     if (want)
     {
-        SDL_Rect r = { (int)fi.content.x, (int)fi.content.y, (int)fi.content.w, (int)fi.content.h };
+        float s = 1.0f / page_unit(win);
+        SDL_Rect r = { (int)(fi.content.x * s), (int)(fi.content.y * s), (int)(fi.content.w * s), (int)(fi.content.h * s) };
         if (!SDL_TextInputActive(win)) { SDL_StartTextInput(win); }
         SDL_SetTextInputArea(win, &r, 0);
     }
@@ -335,12 +403,12 @@ static double headless_render(nk_gpu_t *gpu, NVGcontext *vg, const nk_app_def_t 
 {
     const float clear[4] = { 1, 1, 1, 1 };
     WGPUTextureView v = nk_gpu_begin_frame(gpu);
-    nvg_wgpu_set_target(vg, v, w, h, app->draw ? NULL : clear);
+    nvg_wgpu_set_target(vg, v, gpu->width, gpu->height, app->draw ? NULL : clear);
     double t0 = now_ms();
-    nvgBeginFrame(vg, (float)w, (float)h, 1.0f);
+    nvgBeginFrame(vg, (float)w, (float)h, g_shot_scale);
     nk_layout((float)w, (float)h);
-    if (app->frame) { app->frame(ag, 1.0f, 0.7, app->user_data); }
-    app_draw(app, ag, gpu, v, 1.0f, 0.7);
+    if (app->frame) { app->frame(ag, g_shot_scale, 0.7, app->user_data); }
+    app_draw(app, ag, gpu, v, g_shot_scale, 0.7);
     nk_paint();
     nvgEndFrame(vg);
     double t1 = now_ms();
@@ -357,7 +425,7 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
     double t_start = now_ms();
     static nk_gpu_t gpu;
     nk_gpu_start(&gpu, app->gpu_want);
-    if (!nk_gpu_attach(&gpu, NULL, w, h)) { fprintf(stderr, "gpu init failed\n"); return 1; }
+    if (!nk_gpu_attach(&gpu, NULL, (int)((float)w * g_shot_scale), (int)((float)h * g_shot_scale))) { fprintf(stderr, "gpu init failed\n"); return 1; }
     NVGcontext *vg = nvg_wgpu_create(gpu.device, gpu.queue, gpu.format);
     nk_app_gpu_t ag = app_gpu(&gpu, vg);
     nk_set_page_transparent(app->draw != NULL);
@@ -444,6 +512,32 @@ void nk_app_redraw(void)
     g_host.redraw = true;
 }
 
+bool nk_app_set_present(const nk_present_t *present)
+{
+    return g_host.gpu && nk_gpu_set_present(g_host.gpu, present);
+}
+
+bool nk_app_can_present(nk_present_mode_t mode)
+{
+    return g_host.gpu && (g_host.gpu->present_modes & (1u << mode)) != 0;
+}
+
+float nk_app_refresh_rate(void)
+{
+    const SDL_DisplayMode *m = g_host.win ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_host.win)) : NULL;
+    return m ? m->refresh_rate : 0.0f;
+}
+
+void nk_app_set_fullscreen(bool on)
+{
+    g_host.want_fullscreen = on;
+}
+
+bool nk_app_is_fullscreen(void)
+{
+    return g_host.win && (SDL_GetWindowFlags(g_host.win) & SDL_WINDOW_FULLSCREEN) != 0;
+}
+
 int main(int argc, char **argv)
 {
     nk_window_console();
@@ -462,6 +556,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--selftest")) { shot = argv[++i]; }
         else if (!strcmp(argv[i], "--shot")) { headless = argv[++i]; }
         else if (!strcmp(argv[i], "--size")) { sscanf(argv[++i], "%dx%d", &sw, &sh); }
+        else if (!strcmp(argv[i], "--scale")) { float s = (float)atof(argv[++i]); g_shot_scale = SDL_clamp(s, 0.25f, 8.0f); }
         else if (!strcmp(argv[i], "--page")) { page = argv[++i]; }
         else if (!strcmp(argv[i], "--click") && nclick < HOST_MAX_CLICKS) { ck[nclick] = 'c'; sscanf(argv[++i], "%f,%f", &cx[nclick], &cy[nclick]); nclick++; }
         else if ((!strcmp(argv[i], "--type") || !strcmp(argv[i], "--key") || !strcmp(argv[i], "--finger")) && nclick < HOST_MAX_CLICKS)
@@ -491,7 +586,7 @@ int main(int argc, char **argv)
     nk_post_init();
     nk_trace("sdl init");
     gpu.readback = shot != NULL;
-    SDL_Window *win = nk_window_create(app->title ? app->title : "nanokit", win_w, win_h);
+    SDL_Window *win = nk_window_create(app->title ? app->title : "nanokit", win_w, win_h, app->scale_page);
     if (!win || !nk_gpu_attach(&gpu, win, 0, 0)) { fprintf(stderr, "gpu init failed\n"); return 1; }
     nk_trace("gpu ready");
     host_t *h = &g_host;
@@ -532,6 +627,7 @@ int main(int argc, char **argv)
         int nf = h->frames - before;
         printf("per frame ms: begin %.2f layout %.2f paint %.2f nvg-flush %.2f present %.2f\n", g_t[0] / nf, g_t[1] / nf, g_t[2] / nf, g_t[3] / nf, g_t[4] / nf);
         printf("frames rendered by the live-resize watch during 4 resizes: %d, final size %dx%d, size mismatches: %d\n", h->frames - before, gpu.width, gpu.height, h->mismatches);
+        selftest_present(h);
         frame(h, shot);
         return 0;
     }
@@ -539,16 +635,21 @@ int main(int argc, char **argv)
     while (run)
     {
         SDL_Event e;
+        apply_fullscreen(h);
         bool dirty = h->redraw;
         /* An app whose frame hook returns true animates: wake every ms and let vsync (Fifo) pace the frames. */
         /* A focused text field needs a frame at each caret blink (~2/s), not continuous rendering. */
         int wake = nk_wake_ms();
+        /* An app that draws the window itself doesn't wait at all: its display may show a frame every few ms. */
         /* No frame while the window is covered or minimised: then don't spin. */
-        bool got = dirty ? SDL_PollEvent(&e) : h->animating ? SDL_WaitEventTimeout(&e, h->skipped ? 10 : 1) : (wake >= 0 ? SDL_WaitEventTimeout(&e, wake) : SDL_WaitEvent(&e));
+        if (h->animating && !h->skipped) { pace(h); }
+        bool poll = dirty || (h->animating && h->app->draw && !h->skipped);
+        bool got = poll ? SDL_PollEvent(&e) : h->animating ? SDL_WaitEventTimeout(&e, h->skipped ? 10 : 1) : (wake >= 0 ? SDL_WaitEventTimeout(&e, wake) : SDL_WaitEvent(&e));
         if (!got) { if (dirty || h->animating || wake >= 0) { frame(h, NULL); continue; } break; }
         do
         {
             if (nk_post_dispatch(&e)) { dirty = true; continue; }
+            nk_input_to_page(&e, page_unit(win));
             if (nk_input_event(&e, &dirty)) { continue; }
             switch (e.type)
             {
@@ -562,6 +663,14 @@ int main(int argc, char **argv)
             case SDL_EVENT_MOUSE_BUTTON_UP:
                 if (e.button.button == SDL_BUTTON_LEFT) { dirty |= nk_pointer_up(e.button.x, e.button.y); }
                 break;
+            case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+            case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                /* also what the system did by itself (the Mac's green button) */
+                h->fullscreen = h->want_fullscreen = e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+                nk_js_emit("fullscreen", e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ? "true" : "false");
+                dirty = true;
+                break;
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED: dirty = true; break;
             case SDL_EVENT_WINDOW_MOUSE_LEAVE: dirty |= nk_pointer_leave(); break;
             case SDL_EVENT_KEY_DOWN: dirty |= handle_key(e.key.key, e.key.mod); break;
             case SDL_EVENT_TEXT_INPUT: dirty |= nk_text_input(e.text.text); break;
@@ -575,6 +684,7 @@ int main(int argc, char **argv)
             default: break;
             }
         } while (SDL_PollEvent(&e));
+        apply_fullscreen(h);
         sync_text_input(win);
         if (dirty || h->redraw || h->animating || !h->frames) { frame(h, NULL); }
     }

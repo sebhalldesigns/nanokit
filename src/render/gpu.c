@@ -90,16 +90,12 @@ static void configure(nk_gpu_t *gpu)
     cfg.presentMode = WGPUPresentMode_Fifo;
     if (gpu->low_latency)
     {
-        /* Pick the best non-blocking mode this surface offers. */
-        WGPUSurfaceCapabilities caps = WGPU_SURFACE_CAPABILITIES_INIT;
-        wgpuSurfaceGetCapabilities(gpu->surface, gpu->adapter, &caps);
-        for (size_t i = 0; i < caps.presentModeCount; i++)
-        {
-            if (caps.presentModes[i] == WGPUPresentMode_Mailbox) { cfg.presentMode = WGPUPresentMode_Mailbox; break; }
-            if (caps.presentModes[i] == WGPUPresentMode_Immediate) { cfg.presentMode = WGPUPresentMode_Immediate; }
-        }
-        wgpuSurfaceCapabilitiesFreeMembers(caps);
+        /* The best non-blocking mode this surface offers. */
+        if (gpu->present_modes & (1u << NK_PRESENT_NOW)) { cfg.presentMode = WGPUPresentMode_Immediate; }
+        if (gpu->present_modes & (1u << NK_PRESENT_LATEST)) { cfg.presentMode = WGPUPresentMode_Mailbox; }
     }
+    else if (gpu->present.mode == NK_PRESENT_LATEST) { cfg.presentMode = WGPUPresentMode_Mailbox; }
+    else if (gpu->present.mode == NK_PRESENT_NOW) { cfg.presentMode = WGPUPresentMode_Immediate; }
     /* One frame in flight: with the default (2) older-size frames are still queued for
        the display while the window is being resized, and the OS shows them stretched. */
     WGPUSurfaceConfigurationExtras ce;
@@ -112,7 +108,9 @@ static void configure(nk_gpu_t *gpu)
        (host/nk_window_mac.m). */
     ce.desiredMaximumFrameLatency = 2;
 #endif
+    if (gpu->present.queue > 0) { ce.desiredMaximumFrameLatency = (uint32_t)(gpu->present.queue < 3 ? gpu->present.queue : 3); }
     cfg.nextInChain = &ce.chain;
+    gpu->present_changed = false;
     nk_trace("configure begin");
     wgpuSurfaceConfigure(gpu->surface, &cfg);
     nk_trace("configure end");
@@ -214,9 +212,10 @@ static int SDLCALL init_thread(void *arg)
     ex.backends = (be && !strcmp(be, "vulkan")) ? WGPUInstanceBackend_Vulkan : WGPUInstanceBackend_DX12;
     ex.dx12ShaderCompiler = WGPUDx12Compiler_Fxc;
     /* DirectComposition visual swapchain: shown 1:1, never stretched by DWM while the window
-       is being resized (the default HWND swapchain is). NK_GPU_PRESENT=hwnd selects the old path. */
+       is being resized (the default HWND swapchain is). NK_GPU_PRESENT=hwnd or visual overrides the app. */
     const char *pr = getenv("NK_GPU_PRESENT");
-    ex.dx12PresentationSystem = (pr && !strcmp(pr, "hwnd")) ? WGPUDx12SwapchainKind_DxgiFromHwnd : WGPUDx12SwapchainKind_DxgiFromVisual;
+    bool hwnd = pr ? !strcmp(pr, "hwnd") : gpu->want && gpu->want->window_swapchain;
+    ex.dx12PresentationSystem = hwnd ? WGPUDx12SwapchainKind_DxgiFromHwnd : WGPUDx12SwapchainKind_DxgiFromVisual;
 #endif
     WGPUInstanceDescriptor id = WGPU_INSTANCE_DESCRIPTOR_INIT;
     id.nextInChain = &ex.chain;
@@ -334,6 +333,12 @@ bool nk_gpu_attach(nk_gpu_t *gpu, SDL_Window *window, int width, int height)
             break;
         }
     }
+    gpu->present_modes = 1u << NK_PRESENT_VSYNC;    /* every surface has it */
+    for (size_t i = 0; i < caps.presentModeCount; i++)
+    {
+        if (caps.presentModes[i] == WGPUPresentMode_Mailbox) { gpu->present_modes |= 1u << NK_PRESENT_LATEST; }
+        if (caps.presentModes[i] == WGPUPresentMode_Immediate) { gpu->present_modes |= 1u << NK_PRESENT_NOW; }
+    }
     wgpuSurfaceCapabilitiesFreeMembers(caps);
 
     int w_px = 0, h_px = 0;
@@ -355,6 +360,18 @@ void nk_gpu_set_low_latency(nk_gpu_t *gpu, bool on)
     if (gpu->low_latency == on) { return; }
     gpu->low_latency = on;
     if (gpu->surface && gpu->configured) { configure(gpu); }
+}
+
+bool nk_gpu_set_present(nk_gpu_t *gpu, const nk_present_t *present)
+{
+    nk_present_t p = *present;
+    bool can = gpu->surface && (gpu->present_modes & (1u << p.mode));
+    if (!can) { p.mode = NK_PRESENT_VSYNC; }
+    bool same = p.mode == gpu->present.mode && p.queue == gpu->present.queue;
+    gpu->present = p;
+    if (!same && gpu->frame_tex) { gpu->present_changed = true; }
+    else if (!same && gpu->surface && gpu->configured) { configure(gpu); }
+    return can;
 }
 
 void nk_gpu_resize(nk_gpu_t *gpu, int width, int height)
@@ -480,6 +497,7 @@ void nk_gpu_end_frame(nk_gpu_t *gpu)
     wgpuTextureRelease(gpu->frame_tex);
     gpu->frame_view = NULL;
     gpu->frame_tex = NULL;
+    if (gpu->present_changed) { configure(gpu); }
 }
 
 void nk_gpu_shutdown(nk_gpu_t *gpu)

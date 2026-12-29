@@ -58,8 +58,19 @@ void nk_window_memory(double *now_mb, double *peak_mb)
     *peak_mb = (double)info.ledger_phys_footprint_peak / 1048576.0;
 }
 
-SDL_Window *nk_window_create(const char *title, int w, int h)
+float nk_window_scale(SDL_Window *win)
 {
+    return SDL_GetWindowPixelDensity(win);
+}
+
+bool nk_window_set_fullscreen(SDL_Window *win, bool on)
+{
+    return SDL_SetWindowFullscreen(win, on);
+}
+
+SDL_Window *nk_window_create(const char *title, int w, int h, bool scale_page)
+{
+    (void)scale_page;   /* a point already is a page unit */
     return SDL_CreateWindow(title, w, h, SDL_WINDOW_METAL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
 }
 

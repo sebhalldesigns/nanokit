@@ -12,7 +12,7 @@ nanokit is a toolkit for building web and native desktop apps from one HTML/CSS/
 - `include/` public API: `nanokit.h` (umbrella), `nk_app.h` (app-hosting API: an app defines `nk_app_def()`).
 - `src/` the library (css, dom, style, layout, js, render, ...), `host/` generic desktop (Windows, macOS) and iOS hosts (provide `main`), `web/` web glue + WASM shim.
 - `cmake/` embed (`nk_embed_resources`), toolchains, web site assembly, `nanokit_app.cmake` (`nanokit_add_app`).
-- `examples/` `demo_app.c` + `pages/` demo UI (testpage, gallery, viewport), `gpu_demo.c`, `cube.c`. `checks/` one-off checks. `tools/` embed tool, `run-hidden.ps1`, `bmp2png.ps1`. `thirdparty/` pinned deps (see `VENDORED.md`). `docs/` app guide and HTML/CSS subset.
+- `examples/` `demo_app.c` + `pages/` demo UI (testpage, gallery, viewport), `gpu_demo.c`, `cube.c`; `scene.c` + `scene/`: a 3D scene drawn into the window under a page, with all input hooks. `checks/` one-off checks. `tools/` embed tool, `run-hidden.ps1`, `bmp2png.ps1`. `thirdparty/` pinned deps (see `VENDORED.md`). `docs/` app guide and HTML/CSS subset.
 
 ## Toolchain
 - clang + Ninja + CMake presets. `cmake --preset <name>` then `cmake --build --preset <name>` (presets: `win-clangcl`, `mac`, `ios-sim`, `web`).

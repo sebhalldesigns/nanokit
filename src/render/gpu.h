@@ -45,6 +45,9 @@ typedef struct
     WGPUTextureFormat format;
     int width, height; /* current surface size in pixels */
     bool configured;
+    nk_present_t present;       /* as nk_gpu_set_present left it */
+    bool present_changed;       /* during a frame: configure after it */
+    unsigned present_modes;     /* what the surface can do: bit nk_present_mode_t */
     bool low_latency;           /* present without waiting for vblank (used while live-resizing) */
     SDL_Thread *thread;         /* device init worker, until attach */
     WGPUTexture frame_tex;
@@ -76,6 +79,9 @@ void nk_gpu_resize(nk_gpu_t *gpu, int width, int height);
 
 /* Live resize: true = Mailbox/Immediate present (never blocks on vblank), false = Fifo. Reconfigures. */
 void nk_gpu_set_low_latency(nk_gpu_t *gpu, bool on);
+
+/* The app's choice; low latency overrides its mode while on. False: not available, vsync instead. */
+bool nk_gpu_set_present(nk_gpu_t *gpu, const nk_present_t *present);
 
 /* Acquire the next frame; returns its view (valid until nk_gpu_end_frame), or NULL if skipped. */
 WGPUTextureView nk_gpu_begin_frame(nk_gpu_t *gpu);

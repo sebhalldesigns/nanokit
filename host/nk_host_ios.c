@@ -117,6 +117,8 @@ static void update_safe_area(host_t *h)
     if (nk_js_emit("safearea", json)) { h->dirty = true; }
 }
 
+extern double nk_frame_target;  /* SDL_sysmain_callbacks.m */
+
 static bool g_trace_frames;    /* env NK_TRACE_FRAMES=1: log each frame's cost */
 
 static void frame(host_t *h)
@@ -135,7 +137,8 @@ static void frame(host_t *h)
        using the insets from the "safearea" event, so its backgrounds run under the status bar and
        home indicator. */
     nk_layout(vw, vh);
-    double t = (double)SDL_GetTicks() / 1000.0;
+    /* The time this frame will be seen, not the time it is being made: that varies, and motion would shake with it */
+    double t = nk_frame_target > 0.0 ? nk_frame_target : (double)SDL_GetTicksNS() / 1e9;
     h->animating = h->app->frame && h->app->frame(&h->ag, dpr, t, h->app->user_data);
     /* Scroll indicator fade (and nanokit's own momentum, unused on iOS: UIKit drives touch scrolling). */
     h->animating |= nk_tick(t);

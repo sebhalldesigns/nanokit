@@ -64,6 +64,7 @@ typedef enum
     NK_TAG_CANVAS,  /* host-rendered viewport (see nk_canvas_*) */
     NK_TAG_INPUT,   /* <input type=text|password>: void, value in attributes/edit state */
     NK_TAG_TEXTAREA,/* text = raw initial value (like STYLE); edited value in edit state */
+    NK_TAG_SVG,     /* text = raw markup inside <svg ...></svg>, drawn by render/svg.c; not elements */
     NK_TAG_FREE     /* recycled slot (on the free list, linked by next_sibling) */
 } nk_tag_t;
 

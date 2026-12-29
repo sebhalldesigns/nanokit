@@ -27,6 +27,7 @@
 #include <js/js.h>
 #include <scroll/scroll.h>
 #include <edit/edit.h>
+#include <render/svg.h>
 
 #include <yoga/Yoga.h>
 
@@ -947,14 +948,21 @@ static anim_t g_anim[NK_DOM_MAX_NODES];
 static uint32_t g_nactive;
 static float g_alpha = 1.0f;
 
+/* The transitions' own clock, in ms. It runs with the frames (nk_tick), not with the wall: a transition starts at the
+   first frame that draws it, so the time it takes to build and lay out the new page isn't cut off its beginning, and
+   a late frame slows it by a moment instead of making it jump. */
+#define ANIM_MAX_STEP_MS 34.0
+static double g_anim_now, g_tick_ms = -1.0, g_wall_ms = -1.0;
+static bool g_ticked;       /* this frame's nk_tick has advanced the clock */
+
 static float ease_eval(int kind, float x)
 {
     static const float P[5][4] = { { 0.25f, 0.1f, 0.25f, 1.0f }, { 0, 0, 1, 1 }, { 0.42f, 0, 1, 1 }, { 0, 0, 0.58f, 1 }, { 0.42f, 0, 0.58f, 1 } };
-    if (kind == NK_EASE_LINEAR || kind < 0 || kind > NK_EASE_IN_OUT)
+    const float *p = kind >= NK_EASE_CUSTOM ? nk_css_curve(kind - NK_EASE_CUSTOM) : kind >= 0 ? P[kind] : NULL;
+    if (kind == NK_EASE_LINEAR || !p)
     {
         return x;
     }
-    const float *p = P[kind];
     float lo = 0.0f, hi = 1.0f, t = x;
     for (int i = 0; i < 24; i++)
     {
@@ -984,7 +992,6 @@ static void anim_target(nk_node_t n, float to[3], uint8_t tu[2])
 /* After a style pass: start, redirect or snap each element's motion. */
 static void anim_retarget(void)
 {
-    double now = scroll_now_ms();
     g_nactive = 0;
     for (nk_node_t n = 0; n < g_dom.node_count; n++)
     {
@@ -1029,7 +1036,7 @@ static void anim_retarget(void)
                 else { a->cur[1 + k] = to[1 + k]; a->cu[k] = tu[k]; }
             }
             a->active = a->props != 0;
-            a->t0 = now;
+            a->t0 = -1.0;       /* from the next frame */
             a->ms = ms;
             a->ease = (uint8_t)s->v[NK_PROP_TRANSITION_EASE].num;
         }
@@ -1037,8 +1044,8 @@ static void anim_retarget(void)
     }
 }
 
-/* Advance the running transitions to `now`; fires transitionend for the finished ones. True while any runs. */
-static bool anim_step(double now)
+/* Bring the running transitions to g_anim_now; fires transitionend for the finished ones. True while any runs. */
+static bool anim_step(void)
 {
     if (!g_nactive)
     {
@@ -1053,7 +1060,8 @@ static bool anim_step(double now)
         {
             continue;
         }
-        float p = (float)((now - a->t0) / a->ms);
+        if (a->t0 < 0.0) { a->t0 = g_anim_now; }
+        float p = (float)((g_anim_now - a->t0) / a->ms);
         if (p >= 1.0f)
         {
             memcpy(a->cur, a->to, sizeof a->cur);
@@ -1226,6 +1234,16 @@ static void paint_box_inner(YGNodeRef y, float ox, float oy)
                 nvgFill(g_vg);
             }
         }
+    }
+
+    if (g_dom.nodes[b->owner].tag == NK_TAG_SVG)
+    {
+        const nk_css_value_t *cc = &s->v[NK_PROP_COLOR];
+        const char *vb = nk_dom_attr(&g_dom, b->owner, "viewbox");
+        float pl = bl + YGNodeLayoutGetPadding(y, YGEdgeLeft), pt = bt + YGNodeLayoutGetPadding(y, YGEdgeTop);
+        float pr = br + YGNodeLayoutGetPadding(y, YGEdgeRight), pb = bb + YGNodeLayoutGetPadding(y, YGEdgeBottom);
+        nk_svg_paint(g_vg, nk_dom_str(&g_dom, g_dom.nodes[b->owner].text), vb ? vb : "", cc->unit == NK_UNIT_COLOR ? cc->rgba : 0x000000FF,
+                     x + pl, yy + pt, w - pl - pr, h - pt - pb);
     }
 
     if (is_field(b->owner))
@@ -1803,7 +1821,11 @@ void nk_set_finger_input(bool on)
 bool nk_tick(double t)
 {
     bool anim = scroll_tick(t);
-    anim |= anim_step(scroll_now_ms());
+    double ms = t * 1000.0, dt = g_tick_ms < 0.0 ? 0.0 : ms - g_tick_ms;
+    g_tick_ms = ms;
+    g_anim_now += dt < 0.0 ? 0.0 : dt > ANIM_MAX_STEP_MS ? ANIM_MAX_STEP_MS : dt;
+    g_ticked = true;
+    anim |= anim_step();
     if (g_press != NK_NODE_NONE)
     {
         if (scroll_now_ms() - g_press_ms >= TOUCH_ARM_MS)
@@ -2269,7 +2291,14 @@ void nk_layout(float width, float height)
 
 void nk_paint(void)
 {
-    anim_step(scroll_now_ms());
+    double wall = scroll_now_ms();
+    if (!g_ticked)      /* a host without nk_tick (headless shots): real time */
+    {
+        g_anim_now += g_wall_ms < 0.0 ? 0.0 : fmax(0.0, wall - g_wall_ms);
+        anim_step();
+    }
+    g_ticked = false;
+    g_wall_ms = wall;
     if (g_root)
     {
         paint_box(g_root, 0, 0);

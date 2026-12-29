@@ -35,6 +35,8 @@
 - (instancetype)init:(SDL_AppIterate_func)_appiter quitfunc:(SDL_AppQuit_func)_appquit;
 @end
 
+double nk_frame_target;
+
 static SDLIosMainCallbacksDisplayLink *globalDisplayLink;
 
 @implementation SDLIosMainCallbacksDisplayLink
@@ -63,6 +65,7 @@ static SDLIosMainCallbacksDisplayLink *globalDisplayLink;
 
 - (void)appIteration:(CADisplayLink *)sender
 {
+    nk_frame_target = sender.targetTimestamp;   // nanokit: when this frame will be on screen (host/nk_host_ios.c)
     const SDL_AppResult rc = SDL_IterateMainCallbacks(true);
     if (rc != SDL_APP_CONTINUE) {
         [self.displayLink invalidate];

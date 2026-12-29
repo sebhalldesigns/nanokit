@@ -97,7 +97,7 @@ typedef enum
 } nk_kw_t;
 
 enum { NK_TRANS_OPACITY = 1, NK_TRANS_TRANSFORM = 2 };
-enum { NK_EASE_EASE, NK_EASE_LINEAR, NK_EASE_IN, NK_EASE_OUT, NK_EASE_IN_OUT };
+enum { NK_EASE_EASE, NK_EASE_LINEAR, NK_EASE_IN, NK_EASE_OUT, NK_EASE_IN_OUT, NK_EASE_CUSTOM /* + i: nk_css_curve(i) */ };
 
 typedef struct
 {
@@ -176,6 +176,9 @@ bool nk_css_parse(nk_sheet_t *sheet, const char *src, size_t len);
 uint32_t nk_css_parse_inline(const char *src, size_t len, nk_decl_t *out, uint32_t max);
 
 const char *nk_sheet_str(const nk_sheet_t *sheet, nk_str_t s);
+
+/* The four numbers of the cubic-bezier() behind NK_EASE_CUSTOM + i, or NULL. */
+const float *nk_css_curve(int i);
 
 #ifdef __cplusplus
 }

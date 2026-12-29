@@ -34,6 +34,8 @@
 
 #define CSS_COUNT(a)   (sizeof(a) / sizeof((a)[0]))
 
+#define CSS_MAX_CURVES 32       /* different cubic-bezier()s in one run */
+
 /* Value acceptance flags for css_value(). */
 #define CSS_F_LEN    (1u << 0)  /* px % rem em, or unitless 0 */
 #define CSS_F_NEG    (1u << 1)  /* negative lengths allowed (margins only) */
@@ -104,6 +106,9 @@ typedef struct
 /***************************************************************
 ** MARK: STATIC VARIABLES
 ***************************************************************/
+
+static float g_curves[CSS_MAX_CURVES][4];   /* cubic-bezier()s met so far, kept for good */
+static int g_ncurves;
 
 static const css_kw_entry_t CSS_KW_TABLE[] =
 {
@@ -510,6 +515,10 @@ static int8_t css_tag_of(const char *s, size_t n)
     if (css_eqi(s, n, "canvas"))
     {
         return (int8_t)NK_TAG_CANVAS;
+    }
+    if (css_eqi(s, n, "svg"))
+    {
+        return (int8_t)NK_TAG_SVG;
     }
     if (css_eqi(s, n, "input"))
     {
@@ -1449,6 +1458,29 @@ static css_res_t css_transform(const css_tok_t *t, size_t nt, nk_decl_t *tmp, ui
     return CSS_OK;
 }
 
+/* The four numbers of a cubic-bezier(). Its index among the curves in use (equal ones share), or -1. */
+static int css_curve(const char *s, size_t n)
+{
+    float c[4];
+    size_t i = 0;
+    for (int k = 0; k < 4; k++)
+    {
+        while (i < n && (s[i] == ' ' || s[i] == ',')) { i++; }
+        css_tok_t t = { .s = s + i, .n = n - i };
+        size_t u;
+        if (!css_num(&t, &c[k], &u)) { return -1; }
+        i += u;
+    }
+    if (c[0] < 0.0f || c[0] > 1.0f || c[2] < 0.0f || c[2] > 1.0f) { return -1; }
+    for (int k = 0; k < g_ncurves; k++)
+    {
+        if (!memcmp(g_curves[k], c, sizeof c)) { return k; }
+    }
+    if (g_ncurves == CSS_MAX_CURVES) { return -1; }
+    memcpy(g_curves[g_ncurves], c, sizeof c);
+    return g_ncurves++;
+}
+
 /* transition: <property> <duration> [<timing-function>] [<delay>], properties opacity | transform | all
    (others are ignored). A comma list is merged: the first duration and timing function apply to all. */
 static css_res_t css_transition(const css_tok_t *t, size_t nt, nk_decl_t *tmp, uint32_t *nout)
@@ -1467,6 +1499,12 @@ static css_res_t css_transition(const css_tok_t *t, size_t nt, nk_decl_t *tmp, u
         else if (!have_ease && css_eqi_tok(&t[i], "ease-out")) { ease = (float)NK_EASE_OUT; have_ease = true; }
         else if (!have_ease && css_eqi_tok(&t[i], "ease-in-out")) { ease = (float)NK_EASE_IN_OUT; have_ease = true; }
         else if (css_eqi_tok(&t[i], "ease")) { have_ease = true; }
+        else if (!have_ease && t[i].n > 13 && css_eqi(t[i].s, 13, "cubic-bezier("))
+        {
+            int k = css_curve(t[i].s + 13, t[i].n - 13);
+            if (k >= 0) { ease = (float)(NK_EASE_CUSTOM + k); }
+            have_ease = true;
+        }
         else if (ms < 0.0f && css_num(&t[i], &num, &u) && u < t[i].n)
         {
             size_t un = t[i].n - u;
@@ -1955,4 +1993,9 @@ const char *nk_sheet_str(const nk_sheet_t *sheet, nk_str_t s)
         return "";
     }
     return sheet->pool + s.off;
+}
+
+const float *nk_css_curve(int i)
+{
+    return i >= 0 && i < g_ncurves ? g_curves[i] : NULL;
 }

@@ -93,6 +93,7 @@ static const dom_tag_map_t tag_map[] = {
     {"canvas", KIND_NODE, NK_TAG_CANVAS},
     {"input", KIND_VOID_NODE, NK_TAG_INPUT},
     {"textarea", KIND_STYLE, NK_TAG_TEXTAREA},
+    {"svg", KIND_STYLE, NK_TAG_SVG},
     {"style", KIND_STYLE, NK_TAG_STYLE},
     {"script", KIND_STYLE, NK_TAG_SCRIPT},
     {"html", KIND_TRANSPARENT, NK_TAG_UNKNOWN},
@@ -177,7 +178,7 @@ static size_t find_char(const char *s, size_t len, size_t from, char c)
     return i;
 }
 
-/* Position of a "</name" (name = "style" or "script") that is not followed by a
+/* Position of a "</name" (name = "style", "script", "textarea" or "svg") that is not followed by a
    name character, or len. */
 static size_t find_raw_end(const char *s, size_t len, size_t from, const char *name)
 {
@@ -669,7 +670,7 @@ static bool parse_open(dom_parser_t *ps)
         /* Body is raw text up to the matching "</style" / "</script" / "</textarea", not parsed for tags.
            A textarea drops one leading newline, as in HTML. */
         size_t cb = ps->pos;
-        size_t ce = find_raw_end(s, len, cb, tag == NK_TAG_SCRIPT ? "script" : (tag == NK_TAG_TEXTAREA ? "textarea" : "style"));
+        size_t ce = find_raw_end(s, len, cb, tag == NK_TAG_SCRIPT ? "script" : (tag == NK_TAG_TEXTAREA ? "textarea" : (tag == NK_TAG_SVG ? "svg" : "style")));
         size_t tb = cb;
         if (tag == NK_TAG_TEXTAREA && tb < ce && s[tb] == '\r') { tb++; }
         if (tag == NK_TAG_TEXTAREA && tb < ce && s[tb] == '\n') { tb++; }
@@ -968,7 +969,7 @@ bool nk_dom_set_text(nk_dom_t *dom, nk_node_t el, const char *utf8)
     }
     nk_dnode_t *n = &dom->nodes[el];
     size_t len = strlen(utf8);
-    if (n->tag == NK_TAG_TEXT || n->tag == NK_TAG_STYLE || n->tag == NK_TAG_SCRIPT)
+    if (n->tag == NK_TAG_TEXT || n->tag == NK_TAG_STYLE || n->tag == NK_TAG_SCRIPT || n->tag == NK_TAG_SVG)
     {
         return pool_store(dom, &n->text, utf8, len);
     }

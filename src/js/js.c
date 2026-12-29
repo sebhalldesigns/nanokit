@@ -285,7 +285,7 @@ static void run_jobs(void)
 /* Element = anything that can be matched by a selector (not text, style, script...). */
 static bool is_element(nk_tag_t t)
 {
-    return t == NK_TAG_DIV || t == NK_TAG_P || t == NK_TAG_SPAN || t == NK_TAG_BUTTON || t == NK_TAG_CANVAS ||
+    return t == NK_TAG_DIV || t == NK_TAG_P || t == NK_TAG_SPAN || t == NK_TAG_BUTTON || t == NK_TAG_CANVAS || t == NK_TAG_SVG ||
            t == NK_TAG_INPUT || t == NK_TAG_TEXTAREA || t == NK_TAG_UNKNOWN;
 }
 

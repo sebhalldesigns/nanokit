@@ -290,7 +290,7 @@ static void run_jobs(void)
 static bool is_element(nk_tag_t t)
 {
     return t == NK_TAG_DIV || t == NK_TAG_P || t == NK_TAG_SPAN || t == NK_TAG_BUTTON || t == NK_TAG_CANVAS || t == NK_TAG_SVG ||
-           t == NK_TAG_INPUT || t == NK_TAG_TEXTAREA || t == NK_TAG_UNKNOWN;
+           t == NK_TAG_IMG || t == NK_TAG_INPUT || t == NK_TAG_TEXTAREA || t == NK_TAG_UNKNOWN;
 }
 
 /* __nk.query(selector, all, rootId): all ? [ids] : id | -1 */

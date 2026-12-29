@@ -35,7 +35,7 @@ static const char *cmd_add(const char *json, void *user)
 static const char page[] =
     "<html><head><style>.a{width:200px;height:50px;background-color:#336}.hot{background-color:#c33}</style></head><body>"
     "<div class=\"a\" id=\"box\"><button id=\"b\" class=\"x y\" style=\"width:120px;height:40px\">0</button></div>"
-    "<p class=\"t\">one</p><p class=\"t\">two</p>"
+    "<p class=\"t\">one</p><p class=\"t\">two</p><img id=\"pic\" src=\"none.png\">"
     "<script>"
     "function ck(c, m) { if (!c) nanokit.call('check', 'FAIL ' + m); }"
     "var b = document.getElementById('b'), n = 0, got = [];"
@@ -46,6 +46,7 @@ static const char page[] =
     "b.setAttribute('data-k', 'v'); ck(b.getAttribute('data-k') === 'v' && b.hasAttribute('data-k') && b.getAttribute('nope') === null, 'attr');"
     "b.style.backgroundColor = '#0a0'; b.style.width = '90px'; ck(b.style.width === '90px' && b.getAttribute('style').indexOf('height:40px') >= 0, 'style ' + b.getAttribute('style'));"
     "document.querySelector('.t').textContent = 'a longer paragraph'; ck(document.querySelector('.t').textContent === 'a longer paragraph', 'text');"
+    "ck(document.getElementById('pic') && document.getElementById('pic').tagName === 'IMG', 'img');"
     "ck(nanokit.call('add', {a: 2, b: 3}).sum === 5, 'call');"
     "var threw = false; try { nanokit.call('nope'); } catch (e) { threw = true; } ck(threw, 'unknown cmd throws');"
     "nanokit.on('tick', function (v) { got.push(v.n); document.querySelector('.t').textContent = 'tick ' + v.n; });"

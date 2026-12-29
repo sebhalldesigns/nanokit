@@ -79,26 +79,32 @@ static CGPoint g_origin;
     {
         h = nk_scrollable_axis_at(px, py, false);
     }
-    if (h < 0)
-    {
-        self.handle = -1;
-        return NO;
-    }
     nk_rect_t vp;
     float cw = 0, ch = 0, ox = 0, oy = 0;
-    if (!nk_scroll_info(h, &vp, &cw, &ch, &ox, &oy))
+    if (h < 0 || !nk_scroll_info(h, &vp, &cw, &ch, &ox, &oy))
     {
-        self.handle = -1;
+        /* A list still moving from an earlier pan carries on: it must not stop halfway, or past its edge. */
+        if (!self.decelerating) { self.handle = -1; }
         return NO;
+    }
+    /* A finger on a list that is still moving: UIKit starts this pan at touch-down, and catches the list where it
+       is, bounce included. Setting anything up again here would end the bounce and snap the list to its edge. */
+    CGRect frame = CGRectMake(vp.x + g_origin.x, vp.y + g_origin.y, vp.w, vp.h);
+    CGSize size = across ? CGSizeMake(cw, vp.h) : CGSizeMake(vp.w, ch);
+    float at = (float)(across ? self.contentOffset.x : self.contentOffset.y);
+    if (self.decelerating && h == self.handle && across == self.across && CGRectEqualToRect(frame, self.frame) &&
+        CGSizeEqualToSize(size, self.contentSize) && fabsf(at - (across ? ox : oy)) < 1.0f)
+    {
+        return [super gestureRecognizerShouldBegin:g];
     }
     /* Retarget the scroll view at this element. setContentOffset:animated:NO also stops a
        deceleration still running for the previous one. */
     self.configuring = YES;
     self.handle = h;
-    self.frame = CGRectMake(vp.x + g_origin.x, vp.y + g_origin.y, vp.w, vp.h);
+    self.frame = frame;
     self.across = across;
     self.alwaysBounceVertical = !across;
-    self.contentSize = across ? CGSizeMake(cw, vp.h) : CGSizeMake(vp.w, ch);
+    self.contentSize = size;
     self.cross = across ? oy : ox;
     [self setContentOffset:across ? CGPointMake(ox, 0) : CGPointMake(0, oy) animated:NO];
     nk_scroll_hold(h);
@@ -121,6 +127,12 @@ static CGPoint g_origin;
     }
 }
 
+- (void)scrollViewWillBeginDragging:(UIScrollView *)sv
+{
+    (void)sv;
+    nk_scroll_hold(self.handle);
+}
+
 - (void)scrollViewDidEndDragging:(UIScrollView *)sv willDecelerate:(BOOL)more
 {
     (void)sv;
@@ -133,7 +145,8 @@ static CGPoint g_origin;
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)sv
 {
     (void)sv;
-    nk_scroll_hold(-1);
+    /* Also sent when a finger catches the moving list: it is still held then */
+    if (!self.tracking && !self.dragging) { nk_scroll_hold(-1); }
 }
 
 @end
@@ -171,4 +184,9 @@ void nk_scroll_ios_init(void *uiview, nk_scroll_ios_redraw_fn request_redraw, vo
 void nk_scroll_ios_set_page_origin(float x, float y)
 {
     g_origin = CGPointMake(x, y);
+}
+
+float nk_scroll_ios_offset(void)
+{
+    return g_proxy ? (float)(g_proxy.across ? g_proxy.contentOffset.x : g_proxy.contentOffset.y) : 0.0f;
 }

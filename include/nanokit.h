@@ -84,6 +84,9 @@ bool nk_wheel(float x, float y, float dx, float dy);
 /* Touch mode: when on, a pointer drag of more than ~8 px that starts inside a scrollable scrolls it
    (and cancels the press: no :active, no click), with momentum on release. Off by default (desktop mouse). */
 void nk_set_touch_input(bool on);
+/* The pointer is a finger, and the host does the scrolling (iOS): nothing hovers, and :active shows only once the
+   finger has rested a moment, so that starting to scroll doesn't flash the row under it. */
+void nk_set_finger_input(bool on);
 /* Advance animations (scroll momentum) to time t (seconds). Returns true while still animating: keep calling each frame. */
 bool nk_tick(double t);
 

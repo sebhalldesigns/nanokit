@@ -98,6 +98,9 @@ static YGNodeRef g_root;
 static nk_node_t g_focus = NK_NODE_NONE;
 static double g_blink_ms;
 static bool g_edit_drag;
+static bool g_finger;           /* the pointer is a finger and the host scrolls (nk_set_finger_input) */
+static nk_node_t g_press = NK_NODE_NONE;    /* g_finger: touched, but not shown as :active yet */
+static double g_press_ms;
 static bool g_native_edit;      /* a native editor draws the focused field's text (iOS) */
 
 /* Touch input (nk_set_touch_input): a press becomes either a tap or a drag-scroll. */
@@ -1434,7 +1437,7 @@ bool nk_load_html(const char *html, size_t len)
             }
         }
     }
-    g_hover = g_active = NK_NODE_NONE;
+    g_hover = g_active = g_press = NK_NODE_NONE;
     /* Scripts run on the finished DOM, before the first style pass, so their edits cost nothing extra. */
     nk_js_run_page_scripts();
     nk_style_resolve(&g_dom, &g_sheet, g_ua_rules, NK_NODE_NONE, NK_NODE_NONE, g_style);
@@ -1647,7 +1650,7 @@ bool nk_pointer_move(float x, float y)
         return scroll_drag_move(x, y) | changed;
     }
     nk_node_t n = element_at(x, y);
-    bool changed = set_state(n, g_active);
+    bool changed = !g_finger && set_state(n, g_active);
     return nk_js_pointer_move(n, x, y) | changed;
 }
 
@@ -1668,7 +1671,17 @@ bool nk_pointer_down(float x, float y)
         bool changed = set_state(n, NK_NODE_NONE);
         return nk_js_pointer_down(n, x, y) | changed;
     }
-    bool changed = set_state(n, n);
+    bool changed = false;
+    if (g_finger)
+    {
+        g_press = n;
+        g_press_ms = scroll_now_ms();
+        changed = true;     /* a frame, so that nk_tick runs and counts the time */
+    }
+    else
+    {
+        changed = set_state(n, n);
+    }
     changed |= nk_js_pointer_down(n, x, y);
     /* Mouse: a press focuses (or blurs) right away and places the caret; dragging selects. With a
        native editor (iOS) focus waits for the tap to end, so a pan that becomes a scroll doesn't. */
@@ -1707,6 +1720,11 @@ bool nk_pointer_up(float x, float y)
         }
     }
     g_edit_drag = false;
+    if (g_press != NK_NODE_NONE)
+    {
+        g_active = g_press;     /* released before :active showed: still a click */
+        g_press = NK_NODE_NONE;
+    }
     nk_node_t down = action_node(g_active);
     nk_node_t up = action_node(element_at(x, y));
     nk_node_t pressed = g_active, at = element_at(x, y);
@@ -1734,6 +1752,7 @@ bool nk_pointer_leave(void)
         scroll_drag_end();
     }
     touch_cancel();
+    g_press = NK_NODE_NONE;
     return set_state(NK_NODE_NONE, NK_NODE_NONE);
 }
 
@@ -1775,10 +1794,26 @@ void nk_set_touch_input(bool on)
     touch_cancel();
 }
 
+void nk_set_finger_input(bool on)
+{
+    g_finger = on;
+    g_press = NK_NODE_NONE;
+}
+
 bool nk_tick(double t)
 {
     bool anim = scroll_tick(t);
     anim |= anim_step(scroll_now_ms());
+    if (g_press != NK_NODE_NONE)
+    {
+        if (scroll_now_ms() - g_press_ms >= TOUCH_ARM_MS)
+        {
+            nk_node_t n = g_press;
+            g_press = NK_NODE_NONE;
+            set_state(n, n);
+        }
+        anim = true;
+    }
     if (g_touch && g_tp.down && !g_tp.armed && !g_tp.dragging)
     {
         if (scroll_now_ms() - g_tp.ms >= TOUCH_ARM_MS)
@@ -1864,8 +1899,8 @@ void nk_layout_gc(bool full)
     static uint8_t keep[NK_DOM_MAX_NODES];
     memset(keep, 0, sizeof keep);
     nk_js_gc_roots(keep, full);
-    nk_node_t held[5] = { g_hover, g_active, g_tp.node, g_tp.scroller, g_focus };
-    for (int i = 0; i < 5; i++)
+    nk_node_t held[6] = { g_hover, g_active, g_tp.node, g_tp.scroller, g_focus, g_press };
+    for (int i = 0; i < 6; i++)
     {
         if (held[i] < NK_DOM_MAX_NODES) { keep[held[i]] = 1; }
     }

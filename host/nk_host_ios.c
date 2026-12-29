@@ -38,6 +38,7 @@
 #include "nk_text_ios.h"
 #include "nk_orient_ios.h"
 #include "nk_post.h"
+#include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -67,6 +68,7 @@ typedef struct host_s
     SDL_Rect safe;      /* safe area inside the window, points (sent to the page as insets) */
     bool dirty;         /* something changed: render on the next display tick */
     bool animating;     /* the app's frame hook asked for continuous rendering */
+    bool tick;          /* a display refresh happened: draw at the end of this pass of the run loop */
     bool background;    /* app not visible: never touch the GPU surface */
     SDL_FingerID finger; /* the finger driving the pointer (0 = none) */
     int frames;
@@ -115,7 +117,7 @@ static void update_safe_area(host_t *h)
     if (nk_js_emit("safearea", json)) { h->dirty = true; }
 }
 
-static bool g_trace_frames;    /* --trace-frames: log each frame's cost (typing latency work) */
+static bool g_trace_frames;    /* env NK_TRACE_FRAMES=1: log each frame's cost */
 
 static void frame(host_t *h)
 {
@@ -148,14 +150,30 @@ static void frame(host_t *h)
     if (g_trace_frames)
     {
         Uint64 t4 = SDL_GetTicksNS();
-        SDL_Log("frame %.3f: acquire %.2f ms, layout+paint %.2f, nvg end %.2f, present %.2f", t0 / 1e9,
-                (t1 - t0) / 1e6, (t2 - t1) / 1e6, (t3 - t2) / 1e6, (t4 - t3) / 1e6);
+        SDL_Log("frame %.4f: acquire %.2f ms, layout+paint %.2f, nvg end %.2f, present %.2f, offset %.2f, finger %d", t0 / 1e9,
+                (t1 - t0) / 1e6, (t2 - t1) / 1e6, (t3 - t2) / 1e6, (t4 - t3) / 1e6, nk_scroll_ios_offset(), h->finger != 0);
     }
     if (h->frames == 1)
     {
         SDL_Log("nanokit: first frame %dx%d px, dpr %.1f, safe area %d,%d %dx%d pt",
                 h->gpu.width, h->gpu.height, dpr, h->safe.x, h->safe.y, h->safe.w, h->safe.h);
         if (h->app->page_shown) { h->app->page_shown(h->app->user_data); }
+    }
+}
+
+/* Draw once everything due at this display refresh has run. UIKit moves a scroll view that was let go from its own
+   display link, which fires after SDL's: drawn from SDL's callback, the first frame after every release repeated the
+   offset of the one before (a visible hitch) and the rest ran a frame behind. */
+static void end_of_pass(CFRunLoopObserverRef o, CFRunLoopActivity a, void *user)
+{
+    (void)o; (void)a;
+    host_t *h = user;
+    if (!h->tick) return;
+    h->tick = false;
+    if (!h->background && (h->dirty || h->animating))
+    {
+        h->dirty = false;
+        frame(h);
     }
 }
 
@@ -236,6 +254,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
             g_trace_frames = true;
         }
     }
+    if (SDL_getenv("NK_TRACE_FRAMES")) { g_trace_frames = true; }
     nk_gpu_start(&h->gpu); /* adapter + device on a worker thread while SDL/UIKit set up the window */
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
@@ -273,6 +292,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         nk_scroll_ios_init(uiwindow, scroll_redraw, NULL);
         nk_text_ios_init(uiwindow, scroll_redraw, NULL);
     }
+    nk_set_finger_input(true);
+    CFRunLoopObserverContext ctx = { .info = h };
+    CFRunLoopObserverRef o = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting, true, 0, end_of_pass, &ctx);
+    CFRunLoopAddObserver(CFRunLoopGetMain(), o, kCFRunLoopCommonModes);
+    CFRelease(o);
     update_safe_area(h);
     h->dirty = true;
     nk_trace("ios host ready");
@@ -346,7 +370,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
     return SDL_APP_CONTINUE;
 }
 
-/* Called by UIKit's display link every refresh: render only when something changed. */
+/* Called by UIKit's display link every refresh. */
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
     host_t *h = appstate;
@@ -363,11 +387,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
         SDL_Log("nanokit: orientation request %s: %d", h->orient, uiwindow && nk_orient_ios_request(uiwindow, h->orient));
         h->orient = NULL;
     }
-    if (h->dirty || h->animating)
-    {
-        h->dirty = false;
-        frame(h);
-    }
+    h->tick = true;     /* end_of_pass draws */
     return SDL_APP_CONTINUE;
 }
 

@@ -138,6 +138,7 @@ static void clamp_limits(WGPUAdapter adapter, const WGPULimits *want, WGPULimits
     RAISE(maxTextureDimension3D, WGPU_LIMIT_U32_UNDEFINED);
     RAISE(maxTextureArrayLayers, WGPU_LIMIT_U32_UNDEFINED);
     RAISE(maxBindGroups, WGPU_LIMIT_U32_UNDEFINED);
+    if (out->maxBindGroups < 3) { out->maxBindGroups = 3; }     /* nvg_wgpu.c uses three, whatever the app gets by with */
     RAISE(maxBindGroupsPlusVertexBuffers, WGPU_LIMIT_U32_UNDEFINED);
     RAISE(maxBindingsPerBindGroup, WGPU_LIMIT_U32_UNDEFINED);
     RAISE(maxDynamicUniformBuffersPerPipelineLayout, WGPU_LIMIT_U32_UNDEFINED);

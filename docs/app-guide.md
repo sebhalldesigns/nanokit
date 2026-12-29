@@ -10,7 +10,7 @@ One codebase runs in a normal browser (web build) and in nanokit (desktop). Writ
 
 ## HTML rules
 - Only `div p span button input textarea` (+ text). Use classes for everything; ids only for JS hooks.
-- No `<img>`, `<svg>`, `<select>`, checkbox/radio inputs yet (`<canvas>` is a host-rendered viewport, see below).
+- No `<img>`, `<select>`, checkbox/radio inputs yet (`<canvas>` is a host-rendered viewport, see below; `<svg>`: simple shapes, html-css-subset.md).
 - Text fields: `<input type="text|password" value="..." placeholder="...">` and `<textarea placeholder="...">initial text</textarea>`; style them like boxes (see "Text input" below).
 - `span` is for text styling only (colour/weight); don't give it padding, borders or backgrounds.
 

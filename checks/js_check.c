@@ -129,6 +129,20 @@ int main(int argc, char **argv)
     nk_js_refresh();
     nk_pointer_down(10, 10); nk_pointer_up(10, 10);    /* nothing there any more: must not crash */
 
+    /* ---- page 3: a captured pointer, the element's rectangle, cancel ---- */
+    static const char page3[] = "<html><body><div id=\"h\" style=\"width:50px;height:20px;margin-left:30px;touch-action:none\"><p>x</p></div><div id=\"o\" style=\"height:100px\"></div>"
+        "<script>function ck(c, m) { if (!c) nanokit.call('check', 'FAIL ' + m); } var h = document.getElementById('h'), log = [];"
+        "h.addEventListener('pointerdown', function (e) { h.setPointerCapture(e.pointerId); });"
+        "['pointermove', 'pointerup', 'pointercancel', 'click'].forEach(function (t) { h.addEventListener(t, function (e) { log.push(t[7] || t[0]); }); });"
+        "document.getElementById('o').addEventListener('pointermove', function () { log.push('other'); });</script></body></html>";
+    if (!nk_load_html(page3, sizeof page3 - 1)) { fprintf(stderr, "load3 failed\n"); return 1; }
+    nk_layout((float)w, (float)h);
+    nk_pointer_down(40, 10); nk_pointer_move(200, 90); nk_pointer_up(200, 90); nk_pointer_move(200, 90);
+    nk_pointer_down(40, 10); nk_pointer_move(200, 90); nk_pointer_cancel(); nk_pointer_move(200, 90);
+    nk_js_eval("ck(log.join() === 'm,u,c,other,m,c,other', 'capture ' + log.join());"
+               "var r = h.getBoundingClientRect(); ck(r.left === 30 && r.width === 50 && r.bottom === 20, 'rect ' + JSON.stringify(r));", "check6");
+    if (!nk_touch_action_none_at(40, 10) || nk_touch_action_none_at(200, 90)) { g_fail++; printf("  touch-action\n"); }
+
     if (argc > 1)
     {
         const float clear[4] = { 1, 1, 1, 1 };

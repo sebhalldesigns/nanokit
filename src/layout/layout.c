@@ -98,6 +98,8 @@ static YGNodeRef g_root;
 
 /* Text fields: the focused <input>/<textarea>, caret blink epoch, mouse-drag selection. */
 static nk_node_t g_focus = NK_NODE_NONE;
+static nk_node_t g_capture = NK_NODE_NONE;  /* setPointerCapture */
+static bool g_pointer_down;
 static double g_blink_ms;
 static bool g_edit_drag;
 static bool g_finger;           /* the pointer is a finger and the host scrolls (nk_set_finger_input) */
@@ -1477,7 +1479,8 @@ bool nk_load_html(const char *html, size_t len)
             }
         }
     }
-    g_hover = g_active = g_press = NK_NODE_NONE;
+    g_hover = g_active = g_press = g_capture = NK_NODE_NONE;
+    g_pointer_down = false;
     /* Scripts run on the finished DOM, before the first style pass, so their edits cost nothing extra. */
     nk_js_run_page_scripts();
     nk_style_resolve(&g_dom, &g_sheet, g_ua_rules, NK_NODE_NONE, NK_NODE_NONE, g_style);
@@ -1685,6 +1688,35 @@ static void field_changed(nk_node_t n)
     nk_layout_refresh();
 }
 
+/* The element the pointer's events go to: the one that captured it, else the one under it. */
+static nk_node_t pointer_target(float x, float y)
+{
+    nk_node_t n = nk_layout_captured();
+    return n != NK_NODE_NONE ? n : element_at(x, y);
+}
+
+void nk_layout_capture(nk_node_t n) { g_capture = g_pointer_down ? n : NK_NODE_NONE; }
+
+nk_node_t nk_layout_captured(void)
+{
+    /* Removed from the page: let go. */
+    nk_node_t n = g_capture;
+    while (n != NK_NODE_NONE && n != 0) { n = n < g_dom.node_count && g_dom.nodes[n].tag != NK_TAG_FREE ? g_dom.nodes[n].parent : NK_NODE_NONE; }
+    if (n == NK_NODE_NONE) { g_capture = NK_NODE_NONE; }
+    return g_capture;
+}
+
+static bool touch_none(nk_node_t n)
+{
+    for (; n != NK_NODE_NONE && n < g_dom.node_count; n = g_dom.nodes[n].parent)
+    {
+        if (g_style[n].v[NK_PROP_TOUCH_ACTION].unit == NK_UNIT_KEYWORD) { return true; }
+    }
+    return false;
+}
+
+bool nk_touch_action_none_at(float x, float y) { return touch_none(element_at(x, y)); }
+
 bool nk_pointer_move(float x, float y)
 {
     if (g_edit_drag && g_focus != NK_NODE_NONE)
@@ -1692,14 +1724,14 @@ bool nk_pointer_move(float x, float y)
         field_pointer(x, y, true);
         return true;
     }
-    if (g_touch && g_tp.down)
+    if (g_touch && g_tp.down && g_tp.scroller != NK_NODE_NONE && nk_layout_captured() == NK_NODE_NONE)
     {
         if (g_tp.dragging)
         {
             return scroll_drag_move(x, y);
         }
         float dx = x - g_tp.x, dy = y - g_tp.y;
-        if (g_tp.scroller == NK_NODE_NONE || dx * dx + dy * dy <= TOUCH_SLOP * TOUCH_SLOP)
+        if (dx * dx + dy * dy <= TOUCH_SLOP * TOUCH_SLOP)
         {
             return false;
         }
@@ -1709,7 +1741,7 @@ bool nk_pointer_move(float x, float y)
         scroll_drag_begin(g_tp.scroller, g_tp.x, g_tp.y);
         return scroll_drag_move(x, y) | changed;
     }
-    nk_node_t n = element_at(x, y);
+    nk_node_t n = pointer_target(x, y);
     bool changed = !g_finger && set_state(n, g_active);
     return nk_js_pointer_move(n, x, y) | changed;
 }
@@ -1717,6 +1749,8 @@ bool nk_pointer_move(float x, float y)
 bool nk_pointer_down(float x, float y)
 {
     nk_node_t n = element_at(x, y);
+    g_pointer_down = true;
+    g_capture = NK_NODE_NONE;
     if (g_touch)
     {
         /* Touching stops momentum; :active waits until the touch rests (nk_tick). */
@@ -1727,7 +1761,7 @@ bool nk_pointer_down(float x, float y)
         g_tp.y = y;
         g_tp.ms = scroll_now_ms();
         g_tp.node = n;
-        g_tp.scroller = scroller_of(n);
+        g_tp.scroller = touch_none(n) ? NK_NODE_NONE : scroller_of(n);
         bool changed = set_state(n, NK_NODE_NONE);
         return nk_js_pointer_down(n, x, y) | changed;
     }
@@ -1787,7 +1821,9 @@ bool nk_pointer_up(float x, float y)
     }
     nk_node_t down = action_node(g_active);
     nk_node_t up = action_node(element_at(x, y));
-    nk_node_t pressed = g_active, at = element_at(x, y);
+    nk_node_t pressed = g_active, at = pointer_target(x, y);
+    g_pointer_down = false;
+    g_capture = NK_NODE_NONE;
     if (g_native_edit && !g_touch && pressed != NK_NODE_NONE && pressed == at)
     {
         focus_set(is_field(at) ? at : NK_NODE_NONE);
@@ -1805,8 +1841,19 @@ bool nk_pointer_up(float x, float y)
     return nk_js_pointer_up(pressed, at, x, y) | changed;
 }
 
+bool nk_pointer_cancel(void)
+{
+    const nk_node_t n = nk_layout_captured() != NK_NODE_NONE ? g_capture : g_press != NK_NODE_NONE ? g_press : g_active;
+    const bool down = g_pointer_down;
+    g_pointer_down = false;
+    g_capture = NK_NODE_NONE;
+    const bool changed = nk_pointer_leave();
+    return (down && nk_js_pointer_cancel(n)) | changed;
+}
+
 bool nk_pointer_leave(void)
 {
+    if (nk_layout_captured() != NK_NODE_NONE) { return false; }     /* it comes back, or is let go outside */
     if (g_tp.dragging)
     {
         scroll_drag_end();
@@ -2090,6 +2137,16 @@ static nk_rect_t rect_intersect(nk_rect_t a, nk_rect_t b)
     float x0 = fmaxf(a.x, b.x), y0 = fmaxf(a.y, b.y);
     float x1 = fminf(a.x + a.w, b.x + b.w), y1 = fminf(a.y + a.h, b.y + b.h);
     return (nk_rect_t){ x0, y0, fmaxf(x1 - x0, 0.0f), fmaxf(y1 - y0, 0.0f) };
+}
+
+bool nk_layout_node_rect(nk_node_t n, nk_rect_t *out)
+{
+    const box_t *b = g_laid_out ? box_of_node(n) : NULL;
+    if (!b) { return false; }
+    box_page_pos(b, &out->x, &out->y);
+    out->w = YGNodeLayoutGetWidth(b->y);
+    out->h = YGNodeLayoutGetHeight(b->y);
+    return true;
 }
 
 bool nk_element_rect(const char *id, nk_element_rect_t *out)

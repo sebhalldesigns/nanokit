@@ -274,6 +274,9 @@ void nk_host_page_origin(float *x, float *y)
     *y = g_page_y;
 }
 
+/* Touches the scroll view must leave alone */
+static bool never_scrolls(float x, float y) { return nk_input_takes_touch(x, y) || nk_touch_action_none_at(x, y); }
+
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 {
     host_t *h = &g_host;
@@ -360,7 +363,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     if (uiwindow)
     {
         nk_scroll_ios_init(uiwindow, scroll_redraw, NULL);
-        nk_scroll_ios_set_filter(nk_input_takes_touch);
+        nk_scroll_ios_set_filter(never_scrolls);
         nk_text_ios_init(uiwindow, scroll_redraw, NULL);
     }
     nk_set_finger_input(true);
@@ -435,7 +438,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
         /* The system took the touch (gesture, scroll view, alert): cancel the press, no click. */
         if (e->tfinger.fingerID != h->finger) break;
         h->finger = 0;
-        nk_pointer_leave();
+        nk_pointer_cancel();
         h->dirty = true;
         break;
     /* A mouse or trackpad, for apps that ask for it in their Info.plist (its clicks come as touches otherwise). UIKit

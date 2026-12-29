@@ -167,6 +167,7 @@ static const css_kw_entry_t CSS_KW_TABLE[] =
     { "relative",       NK_PROP_POSITION,        NK_KW_RELATIVE },
     { "absolute",       NK_PROP_POSITION,        NK_KW_ABSOLUTE },
     { "none",           NK_PROP_POINTER_EVENTS,  NK_KW_EVENTS_NONE },
+    { "none",           NK_PROP_TOUCH_ACTION,    NK_KW_TOUCH_NONE },
 };
 
 /* Single-value properties. Shorthands are handled in css_expand(). */
@@ -226,6 +227,7 @@ static const css_longhand_t CSS_LONGHANDS[] =
     { "bottom",           NK_PROP_BOTTOM,           CSS_F_LEN | CSS_F_NEG | CSS_F_AUTO },
     { "left",             NK_PROP_LEFT,             CSS_F_LEN | CSS_F_NEG | CSS_F_AUTO },
     { "pointer-events",   NK_PROP_POINTER_EVENTS,   CSS_F_KW | CSS_F_AUTO },
+    { "touch-action",     NK_PROP_TOUCH_ACTION,     CSS_F_KW | CSS_F_AUTO },
 };
 
 /* Named colours from the subset doc (CSS spec values). */

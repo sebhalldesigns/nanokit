@@ -46,8 +46,8 @@
 static const char prelude[] = JS_SRC(
 (function(){
 const N = __nk;
-const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click', 'input', 'change', 'focus', 'blur', 'keydown', 'transitionend'];
-const STYLE_PROPS = ['display','overflowX','overflowY','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','fontFamily','letterSpacing','whiteSpace','textOverflow','lineClamp','lineHeight','textAlign'];
+const TYPES = ['pointerdown', 'pointerup', 'pointermove', 'click', 'input', 'change', 'focus', 'blur', 'keydown', 'transitionend', 'pointercancel'];
+const STYLE_PROPS = ['display','overflowX','overflowY','width','height','minWidth','minHeight','maxWidth','maxHeight','margin','marginTop','marginRight','marginBottom','marginLeft','padding','paddingTop','paddingRight','paddingBottom','paddingLeft','color','backgroundColor','borderRadius','borderColor','borderWidth','flex','flexGrow','flexShrink','flexBasis','flexDirection','flexWrap','justifyContent','alignItems','alignSelf','gap','rowGap','columnGap','overflow','fontSize','fontWeight','fontFamily','letterSpacing','whiteSpace','textOverflow','lineClamp','lineHeight','textAlign','position','top','right','bottom','left','inset','opacity','transform','transition','pointerEvents','touchAction'];
 let els = new Map();
 let weak = new Map();
 let subs = new Map();
@@ -124,6 +124,10 @@ class Element {
   get scrollHeight() { return N.scroll(this._id, 3); }
   get clientWidth() { return N.scroll(this._id, 4); }
   get clientHeight() { return N.scroll(this._id, 5); }
+  getBoundingClientRect() { const r = N.rect(this._id); return { x: r[0], y: r[1], width: r[2], height: r[3], left: r[0], top: r[1], right: r[0] + r[2], bottom: r[1] + r[3] }; }
+  setPointerCapture() { N.capture(this._id); }
+  releasePointerCapture() { if (N.captured() === this._id) N.capture(-1); }
+  hasPointerCapture() { return N.captured() === this._id; }
   get value() { const v = N.getValue(this._id); return v === undefined ? '' : v; }
   set value(v) { N.setValue(this._id, String(v == null ? '' : v)); }
   get placeholder() { return this.getAttribute('placeholder') || ''; }
@@ -191,7 +195,7 @@ globalThis.__sweep = () => {
 globalThis.__dispatch = (ti, id, x, y, key, mods) => {
   const type = TYPES[ti];
   let stop = false;
-  const ev = { type, target: wrap(id), clientX: x, clientY: y, button: 0, pointerType: 'mouse', defaultPrevented: false,
+  const ev = { type, target: wrap(id), clientX: x, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', defaultPrevented: false,
     stopPropagation() { stop = true; }, preventDefault() { this.defaultPrevented = true; } };
   if (type === 'transitionend') { ev.propertyName = key; }
   else if (key !== undefined) { ev.key = key; ev.shiftKey = !!(mods & 1); ev.ctrlKey = !!(mods & 2); ev.altKey = !!(mods & 4); ev.metaKey = false; }
@@ -608,6 +612,35 @@ static JSValue nat_scroll(JSContext *ctx, JSValueConst self, int argc, JSValueCo
     return JS_NewFloat64(ctx, (k >= 0 && k < 6) ? v[k] : 0.0f);
 }
 
+/* __nk.rect(id): [x, y, width, height] of its border box in the page, after scrolling; from the last layout */
+static JSValue nat_rect(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    nk_rect_t r = { 0 };
+    (void)self; (void)argc;
+    if (js_id(ctx, argv[0], &n)) { nk_layout_node_rect(n, &r); }
+    const float v[4] = { r.x, r.y, r.w, r.h };
+    JSValue a = JS_NewArray(ctx);
+    for (uint32_t i = 0; i < 4; i++) { JS_SetPropertyUint32(ctx, a, i, JS_NewFloat64(ctx, v[i])); }
+    return a;
+}
+
+/* __nk.capture(id | -1): the pointer's events go to this element until it is released */
+static JSValue nat_capture(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    nk_node_t n;
+    (void)self; (void)argc;
+    nk_layout_capture(js_id(ctx, argv[0], &n) ? n : NK_NODE_NONE);
+    return JS_UNDEFINED;
+}
+
+static JSValue nat_captured(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
+{
+    (void)self; (void)argc; (void)argv;
+    const nk_node_t n = nk_layout_captured();
+    return JS_NewInt32(ctx, n == NK_NODE_NONE ? -1 : (int32_t)n);
+}
+
 /* __nk.setScroll(id, axis, v): stored as is, clamped at the next layout (which this schedules). */
 static JSValue nat_set_scroll(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv)
 {
@@ -833,6 +866,7 @@ bool nk_js_init(void)
         { "create", nat_create, 1 }, { "insert", nat_insert, 3 }, { "remove", nat_remove, 1 },
         { "children", nat_children, 1 }, { "setHTML", nat_set_html, 2 }, { "parentRaw", nat_parent_raw, 1 },
         { "attached", nat_attached, 1 }, { "pin", nat_pin, 1 }, { "unpin", nat_unpin, 1 },
+        { "rect", nat_rect, 1 }, { "capture", nat_capture, 1 }, { "captured", nat_captured, 0 },
         { "scroll", nat_scroll, 2 }, { "setScroll", nat_set_scroll, 3 },
         { "getValue", nat_get_value, 1 }, { "setValue", nat_set_value, 2 }, { "focus", nat_focus, 1 },
         { "active", nat_active, 0 },
@@ -1013,6 +1047,16 @@ bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y)
         /* Like a browser: click goes to the nearest common ancestor of press and release targets. */
         dispatch(EV_CLICK, common_ancestor(pressed, at), x, y);
     }
+    return nk_layout_refresh();
+}
+
+bool nk_js_pointer_cancel(nk_node_t n)
+{
+    if (!g_ctx)
+    {
+        return false;
+    }
+    dispatch(EV_POINTERCANCEL, n, 0.0f, 0.0f);
     return nk_layout_refresh();
 }
 

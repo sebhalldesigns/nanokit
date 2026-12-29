@@ -31,7 +31,7 @@ extern "C" {
 ***************************************************************/
 
 /* Event types, in the order of the prelude's TYPES table. */
-enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_INPUT, EV_CHANGE, EV_FOCUS, EV_BLUR, EV_KEYDOWN, EV_TRANSITIONEND, EV_COUNT };
+enum { EV_POINTERDOWN, EV_POINTERUP, EV_POINTERMOVE, EV_CLICK, EV_INPUT, EV_CHANGE, EV_FOCUS, EV_BLUR, EV_KEYDOWN, EV_TRANSITIONEND, EV_POINTERCANCEL, EV_COUNT };
 
 /***************************************************************
 ** MARK: TYPEDEFS
@@ -56,6 +56,7 @@ bool nk_js_take_dirty(void);
 bool nk_js_pointer_down(nk_node_t n, float x, float y);
 bool nk_js_pointer_move(nk_node_t n, float x, float y);
 bool nk_js_pointer_up(nk_node_t pressed, nk_node_t at, float x, float y);
+bool nk_js_pointer_cancel(nk_node_t n);
 
 /* Fire one of the EV_* events at target (focus/blur don't bubble). key/mods for keydown (key may be NULL).
    *prevented (may be NULL) is set if a handler called preventDefault. True if any listener could run. */

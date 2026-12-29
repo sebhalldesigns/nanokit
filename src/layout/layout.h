@@ -54,6 +54,11 @@ const char *nk_layout_value(nk_node_t n, size_t *len);
 void nk_layout_set_value(nk_node_t n, const char *s, size_t len);
 void nk_layout_focus(nk_node_t n);
 nk_node_t nk_layout_focused(void);
+/* Pointer capture (NK_NODE_NONE: none). Taken only while the pointer is down; its release ends it. */
+void nk_layout_capture(nk_node_t n);
+nk_node_t nk_layout_captured(void);
+/* Its border box in page units, from the last layout. False when it has none. */
+bool nk_layout_node_rect(nk_node_t n, nk_rect_t *out);
 
 #ifdef __cplusplus
 }

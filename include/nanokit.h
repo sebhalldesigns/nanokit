@@ -76,6 +76,7 @@ bool nk_pointer_move(float x, float y);
 bool nk_pointer_down(float x, float y);
 bool nk_pointer_up(float x, float y);   /* press+release on the same data-action element fires the handler */
 bool nk_pointer_leave(void);
+bool nk_pointer_cancel(void);           /* the system took the touch away: like leave, and JS gets `pointercancel` */
 
 /* ---- Scrolling. Elements with overflow auto|scroll (overflow-x/-y too) clip their content,
    which keeps its natural size, and paint/hit-test it shifted by their scroll offset. ---- */
@@ -93,6 +94,8 @@ bool nk_tick(double t);
 /* For hosts that drive scrolling natively (e.g. a UIScrollView): a scrollable is identified by an
    int handle (valid until the element is removed or the page reloads). */
 typedef struct { float x, y, w, h; } nk_rect_t;
+/* CSS `touch-action: none` is on the element under the point or one round it: a touch there never scrolls. */
+bool nk_touch_action_none_at(float x, float y);
 /* Handle of the innermost scrollable under the point whose content overflows, or -1. */
 int nk_scrollable_at(float x, float y);
 /* The scrollable a pan along one axis moves: the innermost that overflows that way. Vertically, when none does,

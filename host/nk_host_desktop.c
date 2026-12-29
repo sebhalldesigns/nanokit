@@ -394,8 +394,8 @@ static void headless_finger(const char *step)
     if (id != page_finger) { return; }
     if (type == SDL_EVENT_FINGER_MOTION) { nk_pointer_move(x, y); return; }
     page_finger = -1;
-    if (type == SDL_EVENT_FINGER_UP) { nk_pointer_up(x, y); }
-    nk_pointer_leave();
+    if (type == SDL_EVENT_FINGER_UP) { nk_pointer_up(x, y); nk_pointer_leave(); }
+    else { nk_pointer_cancel(); }
 }
 
 /* One offscreen frame; returns the CPU ms spent in layout + paint + NanoVG flush. */

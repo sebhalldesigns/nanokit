@@ -70,6 +70,8 @@ typedef struct host_s
     const nk_app_def_t *app;
     nk_app_gpu_t ag;
     SDL_Rect safe;      /* safe area inside the window, points (sent to the page as insets) */
+    int corner_left, corner_right;  /* the same for a bar along the top, clear of an iPad window's buttons */
+    int safe_w, safe_h; /* the window's size it was sent for */
     bool dirty;         /* something changed: render on the next display tick */
     bool animating;     /* the app's frame hook asked for continuous rendering */
     bool tick;          /* a display refresh happened: draw at the end of this pass of the run loop */
@@ -77,6 +79,7 @@ typedef struct host_s
     SDL_FingerID finger; /* the finger driving the pointer (0 = none) */
     int frames;
     int ntap, taps_sent;
+    Uint64 taps_from;       /* --wait MS: none before this time */
     const char *orient;     /* --orientation: requested once, after the first frame */
     float tap_x[HOST_MAX_TAPS], tap_y[HOST_MAX_TAPS];
     Uint32 tap_type[HOST_MAX_TAPS];     /* --finger: SDL_EVENT_FINGER_*; 0 = a whole tap */
@@ -109,17 +112,25 @@ static void update_safe_area(host_t *h)
         s.x = 0; s.y = 0;
         SDL_GetWindowSize(h->win, &s.w, &s.h);
     }
-    if (s.x == h->safe.x && s.y == h->safe.y && s.w == h->safe.w && s.h == h->safe.h) return;
+    int ww, wh;
+    SDL_GetWindowSize(h->win, &ww, &wh);
+    float left = (float)s.x, right = (float)(ww - (s.x + s.w));
+    void *uiwindow = SDL_GetPointerProperty(SDL_GetWindowProperties(h->win), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, NULL);
+    if (uiwindow) { nk_orient_ios_corners(uiwindow, &left, &right); }
+    if (s.x == h->safe.x && s.y == h->safe.y && s.w == h->safe.w && s.h == h->safe.h && ww == h->safe_w && wh == h->safe_h
+        && (int)left == h->corner_left && (int)right == h->corner_right) return;
     h->safe = s;
+    h->safe_w = ww;
+    h->safe_h = wh;
+    h->corner_left = (int)left;
+    h->corner_right = (int)right;
     /* Page coordinates are window points: the page covers the whole screen. */
     g_page_x = 0;
     g_page_y = 0;
     nk_scroll_ios_set_page_origin(0, 0);
-    int ww, wh;
-    SDL_GetWindowSize(h->win, &ww, &wh);
-    char json[128];
-    snprintf(json, sizeof(json), "{\"top\":%d,\"right\":%d,\"bottom\":%d,\"left\":%d}",
-             s.y, ww - (s.x + s.w), wh - (s.y + s.h), s.x);
+    char json[160];
+    snprintf(json, sizeof(json), "{\"top\":%d,\"right\":%d,\"bottom\":%d,\"left\":%d,\"cornerLeft\":%d,\"cornerRight\":%d}",
+             s.y, ww - (s.x + s.w), wh - (s.y + s.h), s.x, h->corner_left, h->corner_right);
     if (nk_js_emit("safearea", json)) { h->dirty = true; }
 }
 
@@ -289,6 +300,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
                                          (c == 'u' ? SDL_EVENT_FINGER_UP : SDL_EVENT_FINGER_CANCELED));
             }
         }
+        else if (!strcmp(argv[i], "--wait"))
+        {
+            h->taps_from = SDL_GetTicks() + (Uint64)atoi(argv[++i]);
+        }
         else if (!strcmp(argv[i], "--page"))
         {
             g_page = argv[++i];
@@ -447,7 +462,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
     host_t *h = appstate;
     if (h->background) return SDL_APP_CONTINUE;
-    if (h->frames > 0 && h->taps_sent < h->ntap)
+    if (h->frames > 0 && h->taps_sent < h->ntap && SDL_GetTicks() >= h->taps_from)
     {
         int i = h->taps_sent;
         push_finger(h, h->tap_type[i], h->tap_id[i], h->tap_x[i], h->tap_y[i]);

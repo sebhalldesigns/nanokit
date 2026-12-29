@@ -17,7 +17,8 @@
 #                NK_IOS_DEVICE_FAMILY: "1,2" (default: iPhone + iPad), "1" iPhone only, "2" iPad only.
 #                NK_IOS_ORIENTATIONS: iPhone orientations (default "portrait"); NK_IOS_ORIENTATIONS_IPAD:
 #                iPad orientations (default "all"). Lists of portrait, upside-down, landscape-left,
-#                landscape-right (or "all"). UIRequiresFullScreen stays on (no Split View / Slide Over).
+#                landscape-right (or "all"). NK_IOS_RESIZABLE: ON lets iPad windows be
+#                resized and share the screen (default OFF: UIRequiresFullScreen, letterboxed in a resized window).
 # UI is relative to the calling CMakeLists.txt; ENTRY defaults to index.html.
 # The app's sources can include "<anything>" relative to the calling project's root.
 include_guard(GLOBAL)
@@ -168,6 +169,10 @@ macro(_nanokit_ios_app target)
     set(NK_PLIST_STATUS_BAR UIStatusBarStyleLightContent)
     if(NK_IOS_STATUS_BAR)
         set(NK_PLIST_STATUS_BAR ${NK_IOS_STATUS_BAR})
+    endif()
+    set(NK_PLIST_FULL_SCREEN true)
+    if(NK_IOS_RESIZABLE)
+        set(NK_PLIST_FULL_SCREEN false)
     endif()
     # Device family and orientations (see the header comment for the knobs).
     set(_family "1,2")

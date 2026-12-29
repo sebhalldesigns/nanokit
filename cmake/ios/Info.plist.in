@@ -43,7 +43,7 @@
         <string></string>
     </dict>
     <key>UIRequiresFullScreen</key>
-    <true/>
+    <@NK_PLIST_FULL_SCREEN@/>
 @NK_PLIST_ORIENTATIONS@
     <key>UIStatusBarStyle</key>
     <string>@NK_PLIST_STATUS_BAR@</string>

@@ -8,7 +8,7 @@
 ** Created      :  2026-12-14 (YYYY-MM-DD)
 ** License      :  MIT
 ** Description  :  iOS: debug-only orientation request (--orientation launch argument), so rotation
-**                 can be tested headlessly in the simulator. ARC.
+**                 can be tested headlessly in the simulator; room for the window's buttons. ARC.
 ***************************************************************/
 
 /***************************************************************
@@ -44,4 +44,19 @@ bool nk_orient_ios_request(void *uiwindow, const char *name)
         NSLog(@"nanokit: orientation request failed: %@", e);
     }];
     return true;
+}
+
+bool nk_orient_ios_corners(void *uiwindow, float *left, float *right)
+{
+    if (@available(iOS 26.0, *))
+    {
+        UIView *view = ((__bridge UIWindow *)uiwindow).rootViewController.view;
+        if (!view) return false;
+        UIViewLayoutRegion *region = [UIViewLayoutRegion safeAreaLayoutRegionWithCornerAdaptation:UIViewLayoutRegionAdaptivityAxisHorizontal];
+        const UIEdgeInsets i = [view edgeInsetsForLayoutRegion:region];
+        *left = (float)i.left;
+        *right = (float)i.right;
+        return true;
+    }
+    return false;
 }

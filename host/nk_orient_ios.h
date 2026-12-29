@@ -27,6 +27,10 @@ extern "C" {
    "landscape-right" (uiwindow: the SDL UIKit window pointer). Returns false if it can't be asked. */
 bool nk_orient_ios_request(void *uiwindow, const char *name);
 
+/* How far a bar along the window's top must keep from its left and right edge, points: the safe area, and on iPad the
+   window's own buttons in the corner (iOS 26 on; false before that). */
+bool nk_orient_ios_corners(void *uiwindow, float *left, float *right);
+
 #ifdef __cplusplus
 }
 #endif

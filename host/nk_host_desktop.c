@@ -13,9 +13,11 @@
 **                 nk_window.h (nk_window_win.c, nk_window_mac.m).
 **                 nanokit_host [--page name.html] [--selftest out.bmp]
 **                 nanokit_host --shot out.bmp [--size WxH] [--page name.html] [--touch]
-**                              [--click X,Y | --wheel X,Y,DY | --drag X,Y,DY | --type TEXT | --key [Ctrl+][Shift+]NAME]...
+**                              [--click X,Y | --wheel X,Y,DY | --drag X,Y,DY | --type TEXT | --key [Ctrl+][Shift+]NAME |
+**                               --finger down|move|up|cancel,ID,X,Y]...
 **                 --type types into the focused field (same path as SDL text input) and prints the
 **                 per-keystroke cost; --key presses a key (nk_key_from_name: Enter, Backspace, Left, a...).
+**                 --finger: one step of one of several fingers (canvas_touch, or the page's pointer).
 **                 --touch: drag-to-scroll input mode (nk_set_touch_input), also in a window.
 **
 ***************************************************************/
@@ -29,6 +31,7 @@
 #include <trace.h>
 #include <render/gpu.h>
 #include <render/nvg_wgpu.h>
+#include "nk_input.h"
 #include "nk_post.h"
 #include "nk_window.h"
 #include <stdio.h>
@@ -62,6 +65,7 @@ typedef struct host_s
     const nk_app_def_t *app;
     nk_app_gpu_t ag;
     bool animating; /* the app's frame hook asked for continuous rendering */
+    bool redraw;    /* nk_app_redraw */
     bool skipped;   /* the last frame had no texture to draw into */
 } host_t;
 
@@ -69,6 +73,7 @@ typedef struct host_s
 ** MARK: STATIC VARIABLES
 ***************************************************************/
 
+static host_t g_host;
 
 /***************************************************************
 ** MARK: STATIC FUNCTION DEFS
@@ -81,6 +86,7 @@ static double now_ms(void) { return (double)SDL_GetTicksNS() / 1e6; }
 static int frame(host_t *h, const char *shot)
 {
     double t0 = now_ms(), t1, t2, t3, t4;
+    h->redraw = false;
     static const float clear[4] = { 0.1f, 0.11f, 0.13f, 1 };
     WGPUTextureView v = nk_gpu_begin_frame(h->gpu);
     h->skipped = !v;
@@ -281,6 +287,33 @@ static nk_key_t parse_key(const char *s, unsigned *mods)
     return nk_key_from_name(s);
 }
 
+/* One step of a finger, "phase,id,x,y": the canvas's, or the pointer of the page for the first finger on it. */
+static void headless_finger(const char *step)
+{
+    static int page_finger = -1;
+    static const struct { const char *name; Uint32 type; } phases[] =
+    {
+        { "down", SDL_EVENT_FINGER_DOWN }, { "move", SDL_EVENT_FINGER_MOTION }, { "up", SDL_EVENT_FINGER_UP }, { "cancel", SDL_EVENT_FINGER_CANCELED },
+    };
+    char name[16];
+    int id;
+    float x, y;
+    Uint32 type = 0;
+    bool redraw = false;
+    if (sscanf(step, "%15[a-z],%d,%f,%f", name, &id, &x, &y) == 4)
+    {
+        for (int i = 0; i < 4; i++) { if (!strcmp(name, phases[i].name)) { type = phases[i].type; } }
+    }
+    if (!type) { fprintf(stderr, "--finger: '%s'\n", step); return; }
+    if (nk_input_finger(type, 1, (Uint64)id, x, y, 1.0f, now_ms() / 1000.0, &redraw)) { return; }
+    if (type == SDL_EVENT_FINGER_DOWN && page_finger < 0) { page_finger = id; nk_pointer_move(x, y); nk_pointer_down(x, y); return; }
+    if (id != page_finger) { return; }
+    if (type == SDL_EVENT_FINGER_MOTION) { nk_pointer_move(x, y); return; }
+    page_finger = -1;
+    if (type == SDL_EVENT_FINGER_UP) { nk_pointer_up(x, y); }
+    nk_pointer_leave();
+}
+
 /* One offscreen frame; returns the CPU ms spent in layout + paint + NanoVG flush. */
 static double headless_render(nk_gpu_t *gpu, NVGcontext *vg, const nk_app_def_t *app, const nk_app_gpu_t *ag, int w, int h, const char *out)
 {
@@ -312,6 +345,7 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
     if (!nk_init(vg, NULL, NULL)) { fprintf(stderr, "font load failed\n"); return 1; }
     /* nk_app_post works headless too: posts queue as SDL events and run during --wait. */
     if (SDL_InitSubSystem(SDL_INIT_EVENTS)) { nk_post_init(); }
+    nk_input_init(app, NULL, 0.0);
     if (app->init) { app->init(app->user_data); }
     if (app->gpu_init) { app->gpu_init(&ag, app->user_data); }
     nk_set_resources(app_res, app_res_count);
@@ -319,7 +353,8 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
     nk_layout((float)w, (float)h);
     for (int i = 0; i < nclick; i++)
     {
-        if (ck[i] == 'w') { nk_wheel(cx[i], cy[i], 0.0f, cd[i]); }
+        if (ck[i] == 'f') { headless_finger(cs[i]); }
+        else if (ck[i] == 'w') { nk_wheel(cx[i], cy[i], 0.0f, cd[i]); }
         else if (ck[i] == 'W')
         {
             /* --wait MS: run posted callbacks (background work finishing) for MS milliseconds. */
@@ -385,6 +420,11 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
 ** MARK: PUBLIC FUNCTIONS
 ***************************************************************/
 
+void nk_app_redraw(void)
+{
+    g_host.redraw = true;
+}
+
 int main(int argc, char **argv)
 {
     nk_window_console();
@@ -405,9 +445,9 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--size")) { sscanf(argv[++i], "%dx%d", &sw, &sh); }
         else if (!strcmp(argv[i], "--page")) { page = argv[++i]; }
         else if (!strcmp(argv[i], "--click") && nclick < HOST_MAX_CLICKS) { ck[nclick] = 'c'; sscanf(argv[++i], "%f,%f", &cx[nclick], &cy[nclick]); nclick++; }
-        else if ((!strcmp(argv[i], "--type") || !strcmp(argv[i], "--key")) && nclick < HOST_MAX_CLICKS)
+        else if ((!strcmp(argv[i], "--type") || !strcmp(argv[i], "--key") || !strcmp(argv[i], "--finger")) && nclick < HOST_MAX_CLICKS)
         {
-            ck[nclick] = argv[i][2] == 't' ? 't' : 'k';
+            ck[nclick] = argv[i][2];
             cs[nclick++] = argv[++i];
         }
         else if (!strcmp(argv[i], "--wait") && nclick < HOST_MAX_CLICKS)
@@ -434,75 +474,72 @@ int main(int argc, char **argv)
     SDL_Window *win = nk_window_create(app->title ? app->title : "nanokit", win_w, win_h);
     if (!win || !nk_gpu_attach(&gpu, win, 0, 0)) { fprintf(stderr, "gpu init failed\n"); return 1; }
     nk_trace("gpu ready");
-    static host_t host;
-    host = (host_t){ .win = win, .gpu = &gpu, .vg = nvg_wgpu_create(gpu.device, gpu.queue, gpu.format), .app = app };
-    host.ag = (nk_app_gpu_t){ gpu.device, gpu.queue, host.vg };
-    if (!nk_init(host.vg, NULL, NULL)) { return 1; }
+    host_t *h = &g_host;
+    *h = (host_t){ .win = win, .gpu = &gpu, .vg = nvg_wgpu_create(gpu.device, gpu.queue, gpu.format), .app = app };
+    h->ag = (nk_app_gpu_t){ gpu.device, gpu.queue, h->vg };
+    if (!nk_init(h->vg, NULL, NULL)) { return 1; }
     nk_trace("nvg created");
+    nk_input_init(app, win, 0.0);
     if (app->init) { app->init(app->user_data); }
-    if (app->gpu_init) { app->gpu_init(&host.ag, app->user_data); }
+    if (app->gpu_init) { app->gpu_init(&h->ag, app->user_data); }
     nk_set_resources(app_res, app_res_count);
     if (!nk_load_resource(page)) { fprintf(stderr, "load failed\n"); return 1; }
 
     nk_trace("page loaded");
     nk_window_set_page_chrome(win, nk_has_action("window-close"));
-    frame(&host, NULL);
+    frame(h, NULL);
     nk_trace("first frame presented");
     SDL_ShowWindow(win); /* shown only once there is something to see: no black-window phase */
     nk_trace("window shown");
     double mb, peak_mb;
     nk_window_memory(&mb, &peak_mb);
     printf("process start -> first frame: %.0f ms, working set: %.1f MB\n", now_ms() - t0, mb);
-    nk_window_ready(win, &gpu, redraw, &host);
-    SDL_AddEventWatch(on_event, &host);
+    nk_window_ready(win, &gpu, redraw, h);
+    SDL_AddEventWatch(on_event, h);
     SDL_SetWindowHitTest(win, hit_test, NULL);
     nk_set_action_handler(on_action, win);
+    nk_input_start_gamepads();
 
     if (shot)
     {
-        int before = host.frames;
+        int before = h->frames;
         for (int i = 0; i < 60; i++)
         {
             nk_window_set_size(win, win_w - i * 5, win_h - i * 3);
             for (int k = 0; k < 10; k++) { SDL_PumpEvents(); SDL_Delay(10); }
         }
-        int nf = host.frames - before;
+        int nf = h->frames - before;
         printf("per frame ms: begin %.2f layout %.2f paint %.2f nvg-flush %.2f present %.2f\n", g_t[0] / nf, g_t[1] / nf, g_t[2] / nf, g_t[3] / nf, g_t[4] / nf);
-        printf("frames rendered by the live-resize watch during 4 resizes: %d, final size %dx%d, size mismatches: %d\n", host.frames - before, gpu.width, gpu.height, host.mismatches);
-        frame(&host, shot);
+        printf("frames rendered by the live-resize watch during 4 resizes: %d, final size %dx%d, size mismatches: %d\n", h->frames - before, gpu.width, gpu.height, h->mismatches);
+        frame(h, shot);
         return 0;
     }
     bool run = true;
-    const char *drag_canvas = NULL; /* id of the <canvas> a left-drag started on */
     while (run)
     {
         SDL_Event e;
-        bool dirty = false;
+        bool dirty = h->redraw;
         /* An app whose frame hook returns true animates: wake every ms and let vsync (Fifo) pace the frames. */
         /* A focused text field needs a frame at each caret blink (~2/s), not continuous rendering. */
         int wake = nk_wake_ms();
         /* No frame while the window is covered or minimised: then don't spin. */
-        bool got = host.animating ? SDL_WaitEventTimeout(&e, host.skipped ? 10 : 1) : (wake >= 0 ? SDL_WaitEventTimeout(&e, wake) : SDL_WaitEvent(&e));
-        if (!got) { if (host.animating || wake >= 0) { frame(&host, NULL); continue; } break; }
+        bool got = dirty ? SDL_PollEvent(&e) : h->animating ? SDL_WaitEventTimeout(&e, h->skipped ? 10 : 1) : (wake >= 0 ? SDL_WaitEventTimeout(&e, wake) : SDL_WaitEvent(&e));
+        if (!got) { if (dirty || h->animating || wake >= 0) { frame(h, NULL); continue; } break; }
         do
         {
             if (nk_post_dispatch(&e)) { dirty = true; continue; }
+            if (nk_input_event(&e, &dirty)) { continue; }
             switch (e.type)
             {
             case SDL_EVENT_QUIT: run = false; break;
             case SDL_EVENT_MOUSE_MOTION:
-                if (drag_canvas && app->canvas_drag) { app->canvas_drag(drag_canvas, e.motion.xrel, e.motion.yrel, app->user_data); }
                 dirty |= nk_pointer_move(e.motion.x, e.motion.y);
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
-                if (e.button.button == SDL_BUTTON_LEFT)
-                {
-                    drag_canvas = nk_canvas_at(e.button.x, e.button.y);
-                    dirty |= nk_pointer_down(e.button.x, e.button.y);
-                }
+                if (e.button.button == SDL_BUTTON_LEFT) { dirty |= nk_pointer_down(e.button.x, e.button.y); }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_UP:
-                if (e.button.button == SDL_BUTTON_LEFT) { drag_canvas = NULL; dirty |= nk_pointer_up(e.button.x, e.button.y); }
+                if (e.button.button == SDL_BUTTON_LEFT) { dirty |= nk_pointer_up(e.button.x, e.button.y); }
                 break;
             case SDL_EVENT_WINDOW_MOUSE_LEAVE: dirty |= nk_pointer_leave(); break;
             case SDL_EVENT_KEY_DOWN: dirty |= handle_key(e.key.key, e.key.mod); break;
@@ -518,10 +555,10 @@ int main(int argc, char **argv)
             }
         } while (SDL_PollEvent(&e));
         sync_text_input(win);
-        if (dirty || host.animating || !host.frames) { frame(&host, NULL); }
+        if (dirty || h->redraw || h->animating || !h->frames) { frame(h, NULL); }
     }
-    SDL_RemoveEventWatch(on_event, &host);
-    nvg_wgpu_delete(host.vg);
+    SDL_RemoveEventWatch(on_event, h);
+    nvg_wgpu_delete(h->vg);
     nk_gpu_shutdown(&gpu);
     SDL_Quit();
     return 0;

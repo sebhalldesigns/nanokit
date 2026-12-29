@@ -10,10 +10,12 @@
 ** Description  :  Generic iOS host for apps built with nanokit_add_app: SDL3 main
 **                 callbacks (UIKit drives the loop), WebGPU on the window's Metal layer,
 **                 page laid out inside the safe area, touch via SDL finger events (one
-**                 finger drives the nanokit pointer; a cancelled touch never clicks),
+**                 finger drives the nanokit pointer, those on a canvas are the app's if it
+**                 wants them (nk_input.c); a cancelled touch never clicks),
 **                 render on demand, no rendering while in the background.
 **                 Launch args (simctl launch ... <args>): --tap X,Y (window points,
 **                 repeatable) injects a synthetic touch after the first frame;
+**                 --finger down|move|up|cancel,ID,X,Y one step of one of several fingers, one step per frame;
 **                 --page NAME loads another embedded page; --type-native TEXT types into the native text editor once one shows;
 **                 --orientation portrait|upside-down|landscape-left|landscape-right asks UIKit to rotate
 **                 after the first frame (headless rotation tests);
@@ -37,8 +39,10 @@
 #include "nk_scroll_ios.h"
 #include "nk_text_ios.h"
 #include "nk_orient_ios.h"
+#include "nk_input.h"
 #include "nk_post.h"
 #include <CoreFoundation/CoreFoundation.h>
+#include <QuartzCore/CABase.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +51,7 @@
 ** MARK: CONSTANTS & MACROS
 ***************************************************************/
 
-#define HOST_MAX_TAPS 16
+#define HOST_MAX_TAPS 64
 
 /* Generated per app by nanokit_add_app (nk_embed_resources + an entry-page stub). */
 extern const nk_resource_t app_res[];
@@ -75,6 +79,8 @@ typedef struct host_s
     int ntap, taps_sent;
     const char *orient;     /* --orientation: requested once, after the first frame */
     float tap_x[HOST_MAX_TAPS], tap_y[HOST_MAX_TAPS];
+    Uint32 tap_type[HOST_MAX_TAPS];     /* --finger: SDL_EVENT_FINGER_*; 0 = a whole tap */
+    int tap_id[HOST_MAX_TAPS];
 } host_t;
 
 /***************************************************************
@@ -161,6 +167,7 @@ static void frame(host_t *h)
         SDL_Log("nanokit: first frame %dx%d px, dpr %.1f, safe area %d,%d %dx%d pt",
                 h->gpu.width, h->gpu.height, dpr, h->safe.x, h->safe.y, h->safe.w, h->safe.h);
         if (h->app->page_shown) { h->app->page_shown(h->app->user_data); }
+        nk_input_start_gamepads();
     }
 }
 
@@ -180,23 +187,31 @@ static void end_of_pass(CFRunLoopObserverRef o, CFRunLoopActivity a, void *user)
     }
 }
 
-/* Synthetic touch (finger down + up, as UIKit would deliver it), for launch-arg testing. */
-static void push_tap(host_t *h, float x, float y)
+/* Synthetic touch (as UIKit would deliver it; type 0: finger down + up), for launch-arg testing. */
+static void push_finger(host_t *h, Uint32 type, int id, float x, float y)
 {
     int w, ht;
     SDL_GetWindowSize(h->win, &w, &ht);
     SDL_Event e;
     SDL_zero(e);
-    e.type = SDL_EVENT_FINGER_DOWN;
+    e.type = type ? type : SDL_EVENT_FINGER_DOWN;
+    e.tfinger.timestamp = SDL_GetTicksNS();
     e.tfinger.touchID = 1;
-    e.tfinger.fingerID = 0x7a9;
+    e.tfinger.fingerID = 0x7a9 + (SDL_FingerID)id;
     e.tfinger.windowID = SDL_GetWindowID(h->win);
     e.tfinger.x = x / (float)w;
     e.tfinger.y = y / (float)ht;
     e.tfinger.pressure = 1;
     SDL_PushEvent(&e);
+    if (type) return;
     e.type = SDL_EVENT_FINGER_UP;
     SDL_PushEvent(&e);
+}
+
+/* What to add to SDL's time to get nk_frame_target's (SDL's also runs while the device sleeps). */
+static double frame_clock(void)
+{
+    return CACurrentMediaTime() - (double)SDL_GetTicksNS() / 1e9;
 }
 
 /* Finger position (normalised to the window) in page points. */
@@ -217,6 +232,11 @@ void nk_host_request_redraw(void)
     g_host.dirty = true;
 }
 
+void nk_app_redraw(void)
+{
+    g_host.dirty = true;
+}
+
 void nk_host_page_origin(float *x, float *y)
 {
     *x = g_page_x;
@@ -229,6 +249,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     *appstate = h;
     /* Touch comes in as finger events: no emulated mouse (its button-up would click on cancel). */
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_PEN_MOUSE_EVENTS, "0");
     /* SDL's view controller otherwise derives the allowed orientations from the (ignored) window
        size, i.e. portrait only. Allow all four: UIKit intersects them with the Info.plist lists. */
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait PortraitUpsideDown LandscapeLeft LandscapeRight");
@@ -238,6 +259,15 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         if (!strcmp(argv[i], "--tap") && h->ntap < HOST_MAX_TAPS)
         {
             if (sscanf(argv[++i], "%f,%f", &h->tap_x[h->ntap], &h->tap_y[h->ntap]) == 2) { h->ntap++; }
+        }
+        else if (!strcmp(argv[i], "--finger") && h->ntap < HOST_MAX_TAPS)
+        {
+            char c;
+            if (sscanf(argv[++i], "%c%*[a-z],%d,%f,%f", &c, &h->tap_id[h->ntap], &h->tap_x[h->ntap], &h->tap_y[h->ntap]) == 4)
+            {
+                h->tap_type[h->ntap++] = c == 'd' ? SDL_EVENT_FINGER_DOWN : (c == 'm' ? SDL_EVENT_FINGER_MOTION :
+                                         (c == 'u' ? SDL_EVENT_FINGER_UP : SDL_EVENT_FINGER_CANCELED));
+            }
         }
         else if (!strcmp(argv[i], "--page"))
         {
@@ -276,6 +306,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     h->vg = nvg_wgpu_create(h->gpu.device, h->gpu.queue, h->gpu.format);
     h->ag = (nk_app_gpu_t){ h->gpu.device, h->gpu.queue, h->vg };
     if (!nk_init(h->vg, NULL, NULL)) return SDL_APP_FAILURE;
+    nk_input_init(h->app, h->win, frame_clock());
     if (h->app->init) { h->app->init(h->app->user_data); }
     if (h->app->gpu_init) { h->app->gpu_init(&h->ag, h->app->user_data); }
     nk_set_resources(app_res, app_res_count);
@@ -293,6 +324,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
     if (uiwindow)
     {
         nk_scroll_ios_init(uiwindow, scroll_redraw, NULL);
+        nk_scroll_ios_set_filter(nk_input_takes_touch);
         nk_text_ios_init(uiwindow, scroll_redraw, NULL);
     }
     nk_set_finger_input(true);
@@ -316,6 +348,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
         h->dirty = true;
         return SDL_APP_CONTINUE;
     }
+    if (nk_input_event(e, &h->dirty)) return SDL_APP_CONTINUE;
     switch (e->type)
     {
     case SDL_EVENT_QUIT:
@@ -328,6 +361,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
     case SDL_EVENT_DID_ENTER_FOREGROUND:
         h->background = false;
         h->dirty = true;
+        nk_input_set_clock(frame_clock());
         if (app->resume) { app->resume(app->user_data); }
         break;
     case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
@@ -339,7 +373,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
         update_safe_area(h);
         h->dirty = true;
         break;
-    /* One finger drives the nanokit pointer; extra fingers are ignored for now. */
+    /* One finger drives the nanokit pointer; extra fingers on the page are ignored. */
     case SDL_EVENT_FINGER_DOWN:
         if (h->finger) break;
         finger_pos(h, &e->tfinger, &px, &py);
@@ -368,6 +402,19 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *e)
         nk_pointer_leave();
         h->dirty = true;
         break;
+    /* A mouse or trackpad, for apps that ask for it in their Info.plist (its clicks come as touches otherwise). UIKit
+       scrolls the page with its wheel. */
+    case SDL_EVENT_MOUSE_MOTION:
+        h->dirty |= nk_pointer_move(e->motion.x, e->motion.y);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (e->button.button != SDL_BUTTON_LEFT) break;
+        h->dirty |= nk_pointer_move(e->button.x, e->button.y);
+        h->dirty |= nk_pointer_down(e->button.x, e->button.y);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        if (e->button.button == SDL_BUTTON_LEFT) { h->dirty |= nk_pointer_up(e->button.x, e->button.y); }
+        break;
     default:
         break;
     }
@@ -381,8 +428,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
     if (h->background) return SDL_APP_CONTINUE;
     if (h->frames > 0 && h->taps_sent < h->ntap)
     {
-        push_tap(h, h->tap_x[h->taps_sent], h->tap_y[h->taps_sent]);
-        SDL_Log("nanokit: injected tap at %.0f,%.0f", h->tap_x[h->taps_sent], h->tap_y[h->taps_sent]);
+        int i = h->taps_sent;
+        push_finger(h, h->tap_type[i], h->tap_id[i], h->tap_x[i], h->tap_y[i]);
+        if (!h->tap_type[i]) { SDL_Log("nanokit: injected tap at %.0f,%.0f", h->tap_x[i], h->tap_y[i]); }
         h->taps_sent++;
     }
     if (h->frames > 0 && h->orient)

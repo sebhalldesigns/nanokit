@@ -45,6 +45,10 @@ void nk_scroll_ios_init(void *uiview, nk_scroll_ios_redraw_fn request_redraw, vo
 /* Page (0,0) in view points, e.g. the safe-area inset the page is laid out below. */
 void nk_scroll_ios_set_page_origin(float x, float y);
 
+/* Fingers for which takes_touch(x, y) (page points) is true at touch-down are not the page's: they never scroll it, and
+   a scroll by another finger leaves them alone. */
+void nk_scroll_ios_set_filter(bool (*takes_touch)(float x, float y));
+
 /* The native scroll view's offset (frame traces). */
 float nk_scroll_ios_offset(void);
 

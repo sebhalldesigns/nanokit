@@ -63,18 +63,18 @@ nk_embed_resources(nanokit NAME nk_icon_res DIR ${NANOKIT_DIR}/thirdparty/phosph
 
 # Generic desktop host: provides main() and drives the app's nk_app_def_t (see nk_app.h).
 if(WIN32)
-    add_library(nanokit_host STATIC host/nk_host_desktop.c host/nk_window_win.c host/nk_post.c)
+    add_library(nanokit_host STATIC host/nk_host_desktop.c host/nk_window_win.c host/nk_input.c host/nk_post.c)
     target_link_libraries(nanokit_host PUBLIC nanokit)
     set_target_properties(nanokit_host PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 elseif(APPLE AND NOT IOS)
     enable_language(OBJC)
-    add_library(nanokit_host STATIC host/nk_host_desktop.c host/nk_window_mac.m host/nk_post.c)
+    add_library(nanokit_host STATIC host/nk_host_desktop.c host/nk_window_mac.m host/nk_input.c host/nk_post.c)
     set_source_files_properties(host/nk_window_mac.m PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(nanokit_host PUBLIC nanokit "-framework AppKit" "-framework QuartzCore")
     set_target_properties(nanokit_host PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 elseif(IOS)
     enable_language(OBJC)
-    add_library(nanokit_host STATIC host/nk_host_ios.c host/nk_post.c host/nk_scroll_ios.m host/nk_text_ios.m host/nk_orient_ios.m)
+    add_library(nanokit_host STATIC host/nk_host_ios.c host/nk_input.c host/nk_post.c host/nk_scroll_ios.m host/nk_text_ios.m host/nk_orient_ios.m)
     set_source_files_properties(host/nk_scroll_ios.m host/nk_text_ios.m host/nk_orient_ios.m PROPERTIES COMPILE_OPTIONS -fobjc-arc)
     target_link_libraries(nanokit_host PUBLIC "-framework UIKit" "-framework CoreText")
     target_link_libraries(nanokit_host PUBLIC nanokit)
@@ -88,6 +88,10 @@ if(NANOKIT_BUILD_EXAMPLES AND NOT IOS)   # these are command line programs
         get_filename_component(n ${c} NAME_WE)
         add_executable(${n} EXCLUDE_FROM_ALL ${c})
         target_link_libraries(${n} PRIVATE nanokit)
+        if(n STREQUAL "input_check")
+            target_sources(${n} PRIVATE host/nk_input.c)     # part of the host, not of the library
+            target_include_directories(${n} PRIVATE host)
+        endif()
         nk_copy_wgpu_dll(${n})
     endforeach()
 

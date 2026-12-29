@@ -54,6 +54,7 @@ static __weak UIView *g_host_view;
 static nk_scroll_ios_redraw_fn g_redraw;
 static void *g_redraw_user;
 static CGPoint g_origin;
+static bool (*g_takes_touch)(float x, float y);
 static CFTimeInterval g_glided;     /* when the list last moved by itself (deceleration, bounce) */
 
 /***************************************************************
@@ -113,6 +114,14 @@ static CFTimeInterval g_glided;     /* when the list last moved by itself (decel
     nk_scroll_hold(h);
     self.configuring = NO;
     return [super gestureRecognizerShouldBegin:g];
+}
+
+/* The scroll view is its pan recognizer's delegate. A touch the recognizer never gets, it cannot cancel either. */
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch
+{
+    (void)g;
+    CGPoint p = [touch locationInView:g_host_view];
+    return !(g_takes_touch && g_takes_touch((float)(p.x - g_origin.x), (float)(p.y - g_origin.y)));
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)sv
@@ -188,6 +197,11 @@ void nk_scroll_ios_init(void *uiview, nk_scroll_ios_redraw_fn request_redraw, vo
 void nk_scroll_ios_set_page_origin(float x, float y)
 {
     g_origin = CGPointMake(x, y);
+}
+
+void nk_scroll_ios_set_filter(bool (*takes_touch)(float x, float y))
+{
+    g_takes_touch = takes_touch;
 }
 
 float nk_scroll_ios_offset(void)

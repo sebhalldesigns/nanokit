@@ -115,7 +115,7 @@ typedef enum
     NK_KEY_LEFT, NK_KEY_RIGHT, NK_KEY_UP, NK_KEY_DOWN, NK_KEY_HOME, NK_KEY_END,
     NK_KEY_PAGE_UP, NK_KEY_PAGE_DOWN, NK_KEY_A, NK_KEY_C, NK_KEY_V, NK_KEY_X, NK_KEY_Z, NK_KEY_COUNT
 } nk_key_t;
-enum { NK_MOD_SHIFT = 1, NK_MOD_CTRL = 2, NK_MOD_ALT = 4 };
+enum { NK_MOD_SHIFT = 1, NK_MOD_CTRL = 2, NK_MOD_ALT = 4, NK_MOD_GUI = 8 /* Cmd / Windows key: app hooks only */ };
 
 /* A key press: fires JS keydown (event.key = nk_key_name) at the focused element (else the body), then,
    unless a handler called preventDefault (*prevented, may be NULL), edits the focused field: caret moves,

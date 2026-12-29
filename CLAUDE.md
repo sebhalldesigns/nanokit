@@ -34,7 +34,7 @@ nanokit is a toolkit for building web and native desktop apps from one HTML/CSS/
 - Designated initialisers for config structs; C11 `bool`/`stdint` types.
 
 ### Tests
-Be lean. No accumulating suites of low-value tests that slow builds. Prefer one-off checks (a throwaway script or demo run, deleted or kept as a tiny example) and keep a test only if it guards something tricky (parser edge case, layout maths) and runs well under a second. Never add a test framework dependency. Checks live in `checks/` (`--target css_check html_check style_check js_check`).
+Be lean. No accumulating suites of low-value tests that slow builds. Prefer one-off checks (a throwaway script or demo run, deleted or kept as a tiny example) and keep a test only if it guards something tricky (parser edge case, layout maths) and runs well under a second. Never add a test framework dependency. Checks live in `checks/` (`--target css_check html_check style_check js_check input_check`).
 
 ## Embedded UI
 App UI is compiled into executables by `cmake/embed.cmake` (tool `tools/embed`), wired by `nanokit_add_app`. Never load UI files by path at runtime; use `nk_set_resources` + `nk_load_resource`. Window hosts must render during OS live-resize (SDL event watch, see `host/nk_host_desktop.c`; what differs per system is in `host/nk_window_win.c` and `nk_window_mac.m`). JS bridge global is `nanokit.call` / `nanokit.on`.

@@ -64,6 +64,9 @@ typedef enum
     NK_PROP_TRANSITION_PROPS,   /* number: bit 1 = opacity, bit 2 = transform */
     NK_PROP_TRANSITION_MS,      /* number: duration in ms */
     NK_PROP_TRANSITION_EASE,    /* number: NK_EASE_* */
+    NK_PROP_POSITION,       /* static | relative | absolute */
+    NK_PROP_TOP, NK_PROP_RIGHT, NK_PROP_BOTTOM, NK_PROP_LEFT,
+    NK_PROP_POINTER_EVENTS, /* auto | none (inherited) */
     NK_PROP_COUNT
 } nk_prop_t;
 
@@ -93,7 +96,8 @@ typedef enum
     NK_KW_ICON_MIN, NK_KW_ICON_MAX, NK_KW_ICON_RESTORE, NK_KW_ICON_CLOSE,
     NK_KW_FAMILY_AUTO, NK_KW_FAMILY_TEXT, NK_KW_FAMILY_DISPLAY,  /* font-family: Inter (auto cut) | Inter Text | Inter Display */
     NK_KW_CLIP, NK_KW_ELLIPSIS, NK_KW_CLAMP_NONE,
-    NK_KW_FAMILY_ICON, NK_KW_FAMILY_ICON_FILL  /* font-family: Phosphor | Phosphor Fill */
+    NK_KW_FAMILY_ICON, NK_KW_FAMILY_ICON_FILL, /* font-family: Phosphor | Phosphor Fill */
+    NK_KW_STATIC, NK_KW_RELATIVE, NK_KW_ABSOLUTE, NK_KW_EVENTS_NONE
 } nk_kw_t;
 
 enum { NK_TRANS_OPACITY = 1, NK_TRANS_TRANSFORM = 2 };

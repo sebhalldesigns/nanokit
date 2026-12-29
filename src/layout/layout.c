@@ -159,7 +159,7 @@ static void apply_size(YGNodeRef n, const nk_css_value_t *v, float em,
 
 static void apply_edge(YGNodeRef n, YGEdge e, const nk_css_value_t *v, float em, int kind)
 {
-    /* kind 0 margin, 1 padding, 2 border */
+    /* kind 0 margin, 1 padding, 2 border, 3 position (top, right, ...) */
     switch (v->unit)
     {
     case NK_UNIT_PX: case NK_UNIT_REM: case NK_UNIT_EM:
@@ -167,12 +167,14 @@ static void apply_edge(YGNodeRef n, YGEdge e, const nk_css_value_t *v, float em,
         float px = to_px(v, em);
         if (kind == 0) { YGNodeStyleSetMargin(n, e, px); }
         else if (kind == 1) { YGNodeStyleSetPadding(n, e, px); }
-        else { YGNodeStyleSetBorder(n, e, px); }
+        else if (kind == 2) { YGNodeStyleSetBorder(n, e, px); }
+        else { YGNodeStyleSetPosition(n, e, px); }
         break;
     }
     case NK_UNIT_PERCENT:
         if (kind == 0) { YGNodeStyleSetMarginPercent(n, e, v->num); }
         else if (kind == 1) { YGNodeStyleSetPaddingPercent(n, e, v->num); }
+        else if (kind == 3) { YGNodeStyleSetPositionPercent(n, e, v->num); }
         break;
     case NK_UNIT_AUTO:
         if (kind == 0) { YGNodeStyleSetMarginAuto(n, e); }
@@ -287,7 +289,12 @@ static void apply_style(YGNodeRef n, nk_node_t el)
         apply_edge(n, edges[i], &v[NK_PROP_MARGIN_TOP + i], em, 0);
         apply_edge(n, edges[i], &v[NK_PROP_PADDING_TOP + i], em, 1);
         apply_edge(n, edges[i], &v[NK_PROP_BORDER_TOP_WIDTH + i], em, 2);
+        apply_edge(n, edges[i], &v[NK_PROP_TOP + i], em, 3);
     }
+    /* Static, not Yoga's default of relative: an absolute element is placed against its nearest positioned ancestor. */
+    const nk_css_value_t *pos = &v[NK_PROP_POSITION];
+    YGNodeStyleSetPositionType(n, pos->unit != NK_UNIT_KEYWORD || pos->kw == NK_KW_STATIC ? YGPositionTypeStatic
+                                  : (pos->kw == NK_KW_ABSOLUTE ? YGPositionTypeAbsolute : YGPositionTypeRelative));
     bool clip, sx, sy;
     overflow_axes(el, &clip, &sx, &sy);
     if (sx || sy)
@@ -1113,6 +1120,13 @@ static bool box_moves(const box_t *b)
 }
 
 
+/* position other than static: drawn over (and hit before) its siblings that aren't, as in CSS. */
+static bool positioned(YGNodeRef y)
+{
+    const box_t *b = YGNodeGetContext(y);
+    return !b->is_text && YGNodeStyleGetPositionType(y) != YGPositionTypeStatic;
+}
+
 static void paint_box_inner(YGNodeRef y, float ox, float oy);
 
 static void paint_box(YGNodeRef y, float ox, float oy)
@@ -1289,9 +1303,13 @@ static void paint_box_inner(YGNodeRef y, float ox, float oy)
         nvgSave(g_vg);
         nvgIntersectScissor(g_vg, x, yy, w, h);
     }
-    for (size_t i = 0; i < YGNodeGetChildCount(y); i++)
+    size_t nc = YGNodeGetChildCount(y), over = 0;
+    for (size_t i = 0; i < nc * 2; i++)
     {
-        YGNodeRef c = YGNodeGetChild(y, i);
+        YGNodeRef c = YGNodeGetChild(y, i % nc);
+        if (i == nc && !over) { break; }
+        over += i < nc && positioned(c);
+        if (positioned(c) != (i >= nc)) { continue; }
         if (clip)
         {
             /* Cull children entirely outside the clip: long scrolled lists stay cheap. */
@@ -1495,15 +1513,19 @@ static nk_node_t hit_box(YGNodeRef y, float ox, float oy, float px, float py)
         sx = scroll_of(b->owner)->x;
         sy = scroll_of(b->owner)->y;
     }
-    for (size_t i = YGNodeGetChildCount(y); i > 0; i--)
+    size_t nc = YGNodeGetChildCount(y);
+    for (size_t i = nc * 2; i > 0; i--)
     {
-        nk_node_t r = hit_box(YGNodeGetChild(y, i - 1), x - sx, yy - sy, px, py);
+        YGNodeRef c = YGNodeGetChild(y, (i - 1) % nc);
+        if (positioned(c) != (i > nc)) { continue; }
+        nk_node_t r = hit_box(c, x - sx, yy - sy, px, py);
         if (r != NK_NODE_NONE)
         {
             return r;
         }
     }
-    return inside ? b->owner : NK_NODE_NONE;
+    const nk_css_value_t *pe = &g_style[b->owner].v[NK_PROP_POINTER_EVENTS];
+    return inside && pe->unit != NK_UNIT_KEYWORD ? b->owner : NK_NODE_NONE;
 }
 
 static nk_node_t element_at(float x, float y)
@@ -2113,16 +2135,9 @@ bool nk_element_rect(const char *id, nk_element_rect_t *out)
 
 const char *nk_canvas_at(float x, float y)
 {
-    for (nk_node_t n = 0; n < g_dom.node_count; n++)
-    {
-        nk_rect_t r;
-        const char *id = g_dom.nodes[n].tag == NK_TAG_CANVAS ? nk_dom_attr(&g_dom, n, "id") : NULL;
-        if (id && id[0] && nk_canvas_rect(id, &r) && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
-        {
-            return id;
-        }
-    }
-    return NULL;
+    nk_node_t n = element_at(x, y);
+    const char *id = n != NK_NODE_NONE && g_dom.nodes[n].tag == NK_TAG_CANVAS ? nk_dom_attr(&g_dom, n, "id") : NULL;
+    return id && id[0] ? id : NULL;
 }
 
 void nk_canvas_set_image(const char *id, int image)

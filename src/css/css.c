@@ -163,6 +163,10 @@ static const css_kw_entry_t CSS_KW_TABLE[] =
     { "max",            NK_PROP_NK_ICON,         NK_KW_ICON_MAX },
     { "restore",        NK_PROP_NK_ICON,         NK_KW_ICON_RESTORE },
     { "close",          NK_PROP_NK_ICON,         NK_KW_ICON_CLOSE },
+    { "static",         NK_PROP_POSITION,        NK_KW_STATIC },
+    { "relative",       NK_PROP_POSITION,        NK_KW_RELATIVE },
+    { "absolute",       NK_PROP_POSITION,        NK_KW_ABSOLUTE },
+    { "none",           NK_PROP_POINTER_EVENTS,  NK_KW_EVENTS_NONE },
 };
 
 /* Single-value properties. Shorthands are handled in css_expand(). */
@@ -216,6 +220,12 @@ static const css_longhand_t CSS_LONGHANDS[] =
     { "app-region",       NK_PROP_APP_REGION,       CSS_F_KW },
     { "-webkit-app-region", NK_PROP_APP_REGION,     CSS_F_KW },
     { "-nk-icon",         NK_PROP_NK_ICON,          CSS_F_KW },
+    { "position",         NK_PROP_POSITION,         CSS_F_KW },
+    { "top",              NK_PROP_TOP,              CSS_F_LEN | CSS_F_NEG | CSS_F_AUTO },
+    { "right",            NK_PROP_RIGHT,            CSS_F_LEN | CSS_F_NEG | CSS_F_AUTO },
+    { "bottom",           NK_PROP_BOTTOM,           CSS_F_LEN | CSS_F_NEG | CSS_F_AUTO },
+    { "left",             NK_PROP_LEFT,             CSS_F_LEN | CSS_F_NEG | CSS_F_AUTO },
+    { "pointer-events",   NK_PROP_POINTER_EVENTS,   CSS_F_KW | CSS_F_AUTO },
 };
 
 /* Named colours from the subset doc (CSS spec values). */
@@ -1537,6 +1547,10 @@ static css_res_t css_expand(const char *name, const css_tok_t *t, size_t nt, nk_
     if (strcmp(name, "padding") == 0)
     {
         return css_box4(NK_PROP_PADDING_TOP, CSS_F_LEN, t, nt, tmp, nout);
+    }
+    if (strcmp(name, "inset") == 0)
+    {
+        return css_box4(NK_PROP_TOP, CSS_F_LEN | CSS_F_NEG | CSS_F_AUTO, t, nt, tmp, nout);
     }
     if (strcmp(name, "border-width") == 0)
     {

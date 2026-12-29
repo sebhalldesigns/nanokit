@@ -181,7 +181,7 @@ nk_region_t nk_region_at(float x, float y);
    inside the box (honouring border-radius). Pass image 0 to clear. */
 bool nk_canvas_rect(const char *id, nk_rect_t *out);
 void nk_canvas_set_image(const char *id, int image);
-const char *nk_canvas_at(float x, float y);     /* id of the canvas under a point (valid until the next load), or NULL */
+const char *nk_canvas_at(float x, float y);     /* id of the canvas under a point (valid until the next load), or NULL (another element covers it) */
 
 /* Where an element is on screen, for hosts that place a native view over it (a map, a video): call it
    each frame after nk_layout and move the view to match, so it follows scrolling.

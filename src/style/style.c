@@ -74,7 +74,8 @@ static bool style_inherits(nk_prop_t p)
 {
     return p == NK_PROP_COLOR || p == NK_PROP_FONT_SIZE || p == NK_PROP_FONT_WEIGHT || p == NK_PROP_FONT_FAMILY
         || p == NK_PROP_LETTER_SPACING || p == NK_PROP_WHITE_SPACE
-        || p == NK_PROP_LINE_HEIGHT || p == NK_PROP_TEXT_ALIGN || p == NK_PROP_APP_REGION;
+        || p == NK_PROP_LINE_HEIGHT || p == NK_PROP_TEXT_ALIGN || p == NK_PROP_APP_REGION
+        || p == NK_PROP_POINTER_EVENTS;
 }
 
 static nk_node_t style_parent(const nk_dom_t *dom, nk_node_t n)

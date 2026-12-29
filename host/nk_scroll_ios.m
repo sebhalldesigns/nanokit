@@ -38,6 +38,8 @@
 
 @interface NKScrollProxy : UIScrollView <UIScrollViewDelegate>
 @property (nonatomic) int handle;           /* nanokit scrollable being driven, or -1 */
+@property (nonatomic) BOOL across;          /* horizontal scrolling */
+@property (nonatomic) float cross;          /* the offset on the other axis, left as it is */
 @property (nonatomic) BOOL configuring;     /* ignore offset callbacks while set up */
 @end
 
@@ -69,7 +71,14 @@ static CGPoint g_origin;
         return NO;
     }
     CGPoint p = [g locationInView:host];
-    int h = nk_scrollable_at((float)(p.x - g_origin.x), (float)(p.y - g_origin.y));
+    CGPoint v = [self.panGestureRecognizer velocityInView:host];
+    float px = (float)(p.x - g_origin.x), py = (float)(p.y - g_origin.y);
+    int h = fabs(v.x) > fabs(v.y) ? nk_scrollable_axis_at(px, py, true) : -1;
+    BOOL across = h >= 0;
+    if (!across)
+    {
+        h = nk_scrollable_axis_at(px, py, false);
+    }
     if (h < 0)
     {
         self.handle = -1;
@@ -87,8 +96,12 @@ static CGPoint g_origin;
     self.configuring = YES;
     self.handle = h;
     self.frame = CGRectMake(vp.x + g_origin.x, vp.y + g_origin.y, vp.w, vp.h);
-    self.contentSize = CGSizeMake(vp.w, ch);
-    [self setContentOffset:CGPointMake(0, oy) animated:NO];
+    self.across = across;
+    self.alwaysBounceVertical = !across;
+    self.contentSize = across ? CGSizeMake(cw, vp.h) : CGSizeMake(vp.w, ch);
+    self.cross = across ? oy : ox;
+    [self setContentOffset:across ? CGPointMake(ox, 0) : CGPointMake(0, oy) animated:NO];
+    nk_scroll_hold(h);
     self.configuring = NO;
     return [super gestureRecognizerShouldBegin:g];
 }
@@ -101,10 +114,26 @@ static CGPoint g_origin;
         return;
     }
     /* Not clamped by nanokit: overscroll (rubber band) shows as shifted content. */
-    if (nk_scroll_set(self.handle, 0.0f, (float)self.contentOffset.y) && g_redraw)
+    float along = (float)(self.across ? self.contentOffset.x : self.contentOffset.y);
+    if (nk_scroll_set(self.handle, self.across ? along : self.cross, self.across ? self.cross : along) && g_redraw)
     {
         g_redraw(g_redraw_user);
     }
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)sv willDecelerate:(BOOL)more
+{
+    (void)sv;
+    if (!more)
+    {
+        nk_scroll_hold(-1);
+    }
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)sv
+{
+    (void)sv;
+    nk_scroll_hold(-1);
 }
 
 @end

@@ -1344,6 +1344,19 @@ bool nk_init(NVGcontext *vg, const char *font_regular, const char *font_bold)
                 g_font[f][w] = d ? nvgCreateFontMem(vg, FILES[f][w], (unsigned char *)d, (int)n, 0) : -1;
             }
         }
+        /* Hangul (Pretendard, drawn to go with Inter) for whatever Inter lacks. */
+        size_t nr = 0, nb = 0;
+        const unsigned char *kr = builtin_font("Pretendard-Regular.ttf", &nr), *kb = builtin_font("Pretendard-SemiBold.ttf", &nb);
+        int fr = kr ? nvgCreateFontMem(vg, "Pretendard-Regular", (unsigned char *)kr, (int)nr, 0) : -1;
+        int fb = kb ? nvgCreateFontMem(vg, "Pretendard-SemiBold", (unsigned char *)kb, (int)nb, 0) : -1;
+        for (int f = 0; f < FAM_ICON; f++)
+        {
+            for (int w = 0; w < WGT_COUNT; w++)
+            {
+                int k = w >= 3 ? fb : fr;
+                if (g_font[f][w] >= 0 && k >= 0) { nvgAddFallbackFontId(vg, g_font[f][w], k); }
+            }
+        }
         /* Icon fonts have one weight; font_id() maps every font-weight to it. */
         static const char *const ICONS[2] = { "Phosphor-Light.ttf", "Phosphor-Fill.ttf" };
         for (int f = 0; f < 2; f++)
@@ -1782,6 +1795,34 @@ int nk_scrollable_at(float x, float y)
 {
     nk_node_t n = scroller_of(element_at(x, y));
     return n == NK_NODE_NONE ? -1 : (int)n;
+}
+
+int nk_scrollable_axis_at(float x, float y, bool horizontal)
+{
+    nk_node_t idle = NK_NODE_NONE;
+    for (nk_node_t n = element_at(x, y); n != NK_NODE_NONE && n < g_dom.node_count; n = g_dom.nodes[n].parent)
+    {
+        const scroll_t *s = scroll_of(n);
+        if (!s->on)
+        {
+            continue;
+        }
+        if (horizontal ? s->ax && scroll_max_x(s) > 0.0f : s->ay && scroll_max_y(s) > 0.0f)
+        {
+            return (int)n;
+        }
+        /* A horizontal strip computes to auto vertically too: not what a vertical pan is for. */
+        if (!horizontal && idle == NK_NODE_NONE && s->ay && scroll_max_x(s) <= 0.0f && !is_field(n))
+        {
+            idle = n;
+        }
+    }
+    return idle == NK_NODE_NONE ? -1 : (int)idle;
+}
+
+void nk_scroll_hold(int h)
+{
+    scroll_hold(h < 0 ? NK_NODE_NONE : (nk_node_t)h);
 }
 
 bool nk_scroll_info(int h, nk_rect_t *viewport, float *content_w, float *content_h, float *off_x, float *off_y)

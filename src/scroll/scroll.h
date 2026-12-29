@@ -65,6 +65,8 @@ float scroll_max_y(const scroll_t *s);
 bool scroll_set(nk_node_t n, float x, float y);
 /* Same without clamping: a native scroll view may rubber-band past the edges. */
 bool scroll_set_raw(nk_node_t n, float x, float y);
+/* n is being driven through scroll_set_raw (NK_NODE_NONE: nothing is): relayouts leave its offset alone. */
+void scroll_hold(nk_node_t n);
 
 /* Monotonic milliseconds. */
 double scroll_now_ms(void);

@@ -15,6 +15,9 @@
 ** MARK: INCLUDES
 ***************************************************************/
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #include <render/gpu.h>
 #include <trace.h>
 
@@ -100,6 +103,11 @@ static void configure(nk_gpu_t *gpu)
     memset(&ce, 0, sizeof(ce));
     ce.chain.sType = (WGPUSType)WGPUSType_SurfaceConfigurationExtras;
     ce.desiredMaximumFrameLatency = 1;
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    /* No live resize on a phone, and with one frame a slightly late one makes the next wait a whole refresh:
+       scrolling stutters, most of all in Low Power Mode. */
+    ce.desiredMaximumFrameLatency = 2;
+#endif
     cfg.nextInChain = &ce.chain;
     nk_trace("configure begin");
     wgpuSurfaceConfigure(gpu->surface, &cfg);

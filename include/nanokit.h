@@ -92,6 +92,11 @@ bool nk_tick(double t);
 typedef struct { float x, y, w, h; } nk_rect_t;
 /* Handle of the innermost scrollable under the point whose content overflows, or -1. */
 int nk_scrollable_at(float x, float y);
+/* The scrollable a pan along one axis moves: the innermost that overflows that way. Vertically, when none does,
+   the innermost vertical one all the same (a list always bounces, as on iOS). -1: none. */
+int nk_scrollable_axis_at(float x, float y, bool horizontal);
+/* While a native scroll view drives h, relayouts don't clamp its offset (it may be bouncing). -1: done. */
+void nk_scroll_hold(int h);
 /* Its client box (viewport) in page units, content size and current offset (any out pointer may be NULL). */
 bool nk_scroll_info(int h, nk_rect_t *viewport, float *content_w, float *content_h, float *off_x, float *off_y);
 /* Set the offset directly, bypassing physics. NOT clamped, so a native scroll view can rubber-band

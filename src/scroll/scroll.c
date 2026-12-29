@@ -62,6 +62,8 @@ static double g_mom_vx, g_mom_vy;           /* px/ms, in content offset directio
 static double g_mom_t0 = -1.0, g_mom_last;  /* ms (nk_tick clock) */
 static float g_mom_x0, g_mom_y0;
 
+static nk_node_t g_held = NK_NODE_NONE;     /* driven by a native scroll view, which may be past the edges */
+
 static nk_node_t g_ind = NK_NODE_NONE;      /* container whose indicator shows */
 static double g_ind_ms;
 
@@ -93,7 +95,7 @@ static double travel(double v0, double ms)
 void scroll_reset_all(void)
 {
     memset(g_s, 0, sizeof g_s);
-    g_drag = g_mom = g_ind = NK_NODE_NONE;
+    g_drag = g_mom = g_ind = g_held = NK_NODE_NONE;
 }
 
 void scroll_reset(nk_node_t n)
@@ -131,6 +133,10 @@ void scroll_set_extent(nk_node_t n, bool ax, bool ay, float vw, float vh, float 
     s->vh = vh;
     s->cw = cw;
     s->ch = ch;
+    if (n == g_held)
+    {
+        return;     /* a relayout in mid-bounce must not snap the content back */
+    }
     s->x = clampf(s->x, 0.0f, scroll_max_x(s));
     s->y = clampf(s->y, 0.0f, scroll_max_y(s));
 }
@@ -147,6 +153,18 @@ void scroll_end_pass(void)
     }
     if (g_drag != NK_NODE_NONE && !g_s[g_drag].on) { g_drag = NK_NODE_NONE; }
     if (g_mom != NK_NODE_NONE && !g_s[g_mom].on) { g_mom = NK_NODE_NONE; }
+}
+
+void scroll_hold(nk_node_t n)
+{
+    nk_node_t was = g_held;
+    g_held = n;
+    scroll_t *s = was != n ? scroll_of(was) : NULL;
+    if (s && s->on)
+    {
+        s->x = clampf(s->x, 0.0f, scroll_max_x(s));
+        s->y = clampf(s->y, 0.0f, scroll_max_y(s));
+    }
 }
 
 float scroll_max_x(const scroll_t *s)

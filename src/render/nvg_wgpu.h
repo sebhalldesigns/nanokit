@@ -35,7 +35,7 @@ NVGcontext *nvg_wgpu_create(WGPUDevice device, WGPUQueue queue, WGPUTextureForma
 void nvg_wgpu_delete(NVGcontext *ctx);
 
 /* Call before nvgEndFrame(): where the frame is drawn. width/height are in
-   physical pixels. clear_rgba: premultiplied clear colour. */
+   physical pixels. clear_rgba: premultiplied clear colour; NULL: draw over what is there. */
 void nvg_wgpu_set_target(NVGcontext *ctx, WGPUTextureView view, int width, int height, const float clear_rgba[4]);
 
 /* Expose a caller-owned RGBA8 texture view (premultiplied) as a NanoVG image, e.g. a viewport

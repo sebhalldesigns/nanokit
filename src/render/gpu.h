@@ -7,7 +7,7 @@
 ** Author       :  SH
 ** Created      :  2026-12-06 (YYYY-MM-DD)
 ** License      :  MIT
-** Description  :  WebGPU device + window surface (desktop, SDL3)
+** Description  :  WebGPU device + window surface (SDL3)
 **
 ***************************************************************/
 
@@ -24,6 +24,7 @@ extern "C" {
 
 #include <stdbool.h>
 #include <webgpu/webgpu.h>
+#include <nk_app.h>
 
 /***************************************************************
 ** MARK: TYPEDEFS
@@ -50,6 +51,11 @@ typedef struct
     WGPUTextureView frame_view;
     WGPUTexture off_tex;        /* headless: persistent offscreen target */
     WGPUTextureView off_view;
+    const nk_gpu_want_t *want;  /* what the app asked for, or NULL */
+    bool readback;              /* set between start and attach: nk_gpu_save_frame_bmp of a window's frame */
+    WGPUTexture app_tex[2];     /* nk_gpu_app_target: multisampled colour, depth */
+    WGPUTextureView app_view[2];
+    int app_w, app_h;
 } nk_gpu_t;
 
 /***************************************************************
@@ -62,8 +68,9 @@ bool nk_gpu_init(nk_gpu_t *gpu, SDL_Window *window, int width, int height);
 
 /* Same, in two steps so the slow part (adapter + device, ~200 ms) overlaps window creation:
    nk_gpu_start() returns at once; do other startup work; then nk_gpu_attach() waits for the
-   device and binds the window (or headless width x height when window == NULL). */
-void nk_gpu_start(nk_gpu_t *gpu);
+   device and binds the window (or headless width x height when window == NULL).
+   want (may be NULL) must stay valid. */
+void nk_gpu_start(nk_gpu_t *gpu, const nk_gpu_want_t *want);
 bool nk_gpu_attach(nk_gpu_t *gpu, SDL_Window *window, int width, int height);
 void nk_gpu_resize(nk_gpu_t *gpu, int width, int height);
 
@@ -73,6 +80,9 @@ void nk_gpu_set_low_latency(nk_gpu_t *gpu, bool on);
 /* Acquire the next frame; returns its view (valid until nk_gpu_end_frame), or NULL if skipped. */
 WGPUTextureView nk_gpu_begin_frame(nk_gpu_t *gpu);
 void nk_gpu_end_frame(nk_gpu_t *gpu);
+
+/* Between begin (which returned view) and end: what the app's draw hook gets, without dpr and t. */
+nk_app_target_t nk_gpu_app_target(nk_gpu_t *gpu, WGPUTextureView view);
 void nk_gpu_shutdown(nk_gpu_t *gpu);
 
 /* Debug: write the current frame (call between begin and end) as a 32-bit BMP. */

@@ -28,6 +28,8 @@
 ** MARK: CONSTANTS & MACROS
 ***************************************************************/
 
+#define MAX_FEATURES 64
+
 /***************************************************************
 ** MARK: TYPEDEFS
 ***************************************************************/
@@ -78,6 +80,10 @@ static void configure(nk_gpu_t *gpu)
     cfg.device = gpu->device;
     cfg.format = gpu->format;
     cfg.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+#if defined(__APPLE__)
+    /* Metal can present textures that are only drawn to (framebufferOnly) without decompressing them. */
+    if (!gpu->readback) { cfg.usage = WGPUTextureUsage_RenderAttachment; }
+#endif
     cfg.width = (uint32_t)gpu->width;
     cfg.height = (uint32_t)gpu->height;
     cfg.alphaMode = WGPUCompositeAlphaMode_Auto;
@@ -117,6 +123,72 @@ static void on_map(WGPUMapAsyncStatus status, WGPUStringView msg, void *u1, void
 {
     (void)msg; (void)u2;
     *(int *)u1 = (status == WGPUMapAsyncStatus_Success) ? 1 : -1;
+}
+
+/* want's limits in WebGPU's terms: as asked, but never beyond what the adapter has. */
+static void clamp_limits(WGPUAdapter adapter, const WGPULimits *want, WGPULimits *out, WGPUNativeLimits *native)
+{
+    WGPUNativeLimits has_native = WGPU_NATIVE_LIMITS_INIT;
+    WGPULimits has = WGPU_LIMITS_INIT;
+    has.nextInChain = &has_native.chain;
+    wgpuAdapterGetLimits(adapter, &has);
+#define RAISE(f, undefined) out->f = !want->f || want->f == undefined ? undefined : (want->f < has.f ? want->f : has.f)
+#define LOWER(f) out->f = !want->f || want->f == WGPU_LIMIT_U32_UNDEFINED ? WGPU_LIMIT_U32_UNDEFINED : (want->f > has.f ? want->f : has.f)
+    /* All of WGPULimits. */
+    RAISE(maxTextureDimension1D, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxTextureDimension2D, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxTextureDimension3D, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxTextureArrayLayers, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxBindGroups, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxBindGroupsPlusVertexBuffers, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxBindingsPerBindGroup, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxDynamicUniformBuffersPerPipelineLayout, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxDynamicStorageBuffersPerPipelineLayout, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxSampledTexturesPerShaderStage, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxSamplersPerShaderStage, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxStorageBuffersPerShaderStage, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxStorageTexturesPerShaderStage, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxUniformBuffersPerShaderStage, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxUniformBufferBindingSize, WGPU_LIMIT_U64_UNDEFINED);
+    RAISE(maxStorageBufferBindingSize, WGPU_LIMIT_U64_UNDEFINED);
+    LOWER(minUniformBufferOffsetAlignment);
+    LOWER(minStorageBufferOffsetAlignment);
+    RAISE(maxVertexBuffers, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxBufferSize, WGPU_LIMIT_U64_UNDEFINED);
+    RAISE(maxVertexAttributes, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxVertexBufferArrayStride, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxInterStageShaderVariables, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxColorAttachments, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxColorAttachmentBytesPerSample, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxComputeWorkgroupStorageSize, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxComputeInvocationsPerWorkgroup, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxComputeWorkgroupSizeX, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxComputeWorkgroupSizeY, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxComputeWorkgroupSizeZ, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxComputeWorkgroupsPerDimension, WGPU_LIMIT_U32_UNDEFINED);
+    RAISE(maxImmediateSize, WGPU_LIMIT_U32_UNDEFINED);
+#undef RAISE
+#undef LOWER
+    const WGPUNativeLimits *n = (const WGPUNativeLimits *)want->nextInChain;
+    if (!n || n->chain.sType != (WGPUSType)WGPUSType_NativeLimits) { return; }
+#define RAISE(f) native->f = !n->f || n->f == WGPU_LIMIT_U32_UNDEFINED ? WGPU_LIMIT_U32_UNDEFINED : (n->f < has_native.f ? n->f : has_native.f)
+    RAISE(maxNonSamplerBindings);
+    RAISE(maxBindingArrayElementsPerShaderStage);
+    RAISE(maxBindingArraySamplerElementsPerShaderStage);
+    RAISE(maxMultiviewViewCount);
+#undef RAISE
+    out->nextInChain = &native->chain;
+}
+
+static void drop_app_targets(nk_gpu_t *gpu)
+{
+    for (int i = 0; i < 2; i++)
+    {
+        if (gpu->app_view[i]) { wgpuTextureViewRelease(gpu->app_view[i]); }
+        if (gpu->app_tex[i]) { wgpuTextureDestroy(gpu->app_tex[i]); wgpuTextureRelease(gpu->app_tex[i]); }
+        gpu->app_view[i] = NULL;
+        gpu->app_tex[i] = NULL;
+    }
 }
 
 /***************************************************************
@@ -174,6 +246,19 @@ static int SDLCALL init_thread(void *arg)
     w.done = false; w.obj = NULL;
     WGPUDeviceDescriptor dd = WGPU_DEVICE_DESCRIPTOR_INIT;
     dd.uncapturedErrorCallbackInfo.callback = on_error;
+    WGPUFeatureName features[MAX_FEATURES];
+    WGPULimits limits = WGPU_LIMITS_INIT;
+    WGPUNativeLimits native = WGPU_NATIVE_LIMITS_INIT;
+    if (gpu->want)
+    {
+        for (int i = 0; i < gpu->want->feature_count && dd.requiredFeatureCount < MAX_FEATURES; i++)
+        {
+            if (wgpuAdapterHasFeature(gpu->adapter, gpu->want->features[i])) { features[dd.requiredFeatureCount++] = gpu->want->features[i]; }
+        }
+        dd.requiredFeatures = features;
+        clamp_limits(gpu->adapter, &gpu->want->limits, &limits, &native);
+        dd.requiredLimits = &limits;
+    }
     WGPURequestDeviceCallbackInfo dci = WGPU_REQUEST_DEVICE_CALLBACK_INFO_INIT;
     dci.mode = WGPUCallbackMode_AllowSpontaneous;
     dci.callback = on_device;
@@ -189,9 +274,10 @@ static int SDLCALL init_thread(void *arg)
     return 0;
 }
 
-void nk_gpu_start(nk_gpu_t *gpu)
+void nk_gpu_start(nk_gpu_t *gpu, const nk_gpu_want_t *want)
 {
     memset(gpu, 0, sizeof(*gpu));
+    gpu->want = want;
     gpu->thread = SDL_CreateThread(init_thread, "gpu-init", gpu);
 }
 
@@ -259,7 +345,7 @@ bool nk_gpu_attach(nk_gpu_t *gpu, SDL_Window *window, int width, int height)
 
 bool nk_gpu_init(nk_gpu_t *gpu, SDL_Window *window, int width, int height)
 {
-    nk_gpu_start(gpu);
+    nk_gpu_start(gpu, NULL);
     return nk_gpu_attach(gpu, window, width, height);
 }
 
@@ -345,6 +431,39 @@ WGPUTextureView nk_gpu_begin_frame(nk_gpu_t *gpu)
 }
 
 
+nk_app_target_t nk_gpu_app_target(nk_gpu_t *gpu, WGPUTextureView view)
+{
+    nk_app_target_t t = { .color = view, .width = gpu->width, .height = gpu->height };
+    int samples = gpu->want && gpu->want->samples > 1 ? gpu->want->samples : 1;
+    WGPUTextureFormat depth = gpu->want ? gpu->want->depth_format : WGPUTextureFormat_Undefined;
+    if (gpu->app_w != gpu->width || gpu->app_h != gpu->height)
+    {
+        drop_app_targets(gpu);
+        gpu->app_w = gpu->width;
+        gpu->app_h = gpu->height;
+        for (int i = 0; i < 2; i++)
+        {
+            if (i == 0 ? samples == 1 : depth == WGPUTextureFormat_Undefined) { continue; }
+            WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+            td.usage = WGPUTextureUsage_RenderAttachment;
+            td.dimension = WGPUTextureDimension_2D;
+            td.size.width = (uint32_t)gpu->width; td.size.height = (uint32_t)gpu->height; td.size.depthOrArrayLayers = 1;
+            td.format = i == 0 ? gpu->format : depth;
+            td.mipLevelCount = 1;
+            td.sampleCount = (uint32_t)samples;
+            gpu->app_tex[i] = wgpuDeviceCreateTexture(gpu->device, &td);
+            gpu->app_view[i] = wgpuTextureCreateView(gpu->app_tex[i], NULL);
+        }
+    }
+    if (samples > 1)
+    {
+        t.color = gpu->app_view[0];
+        t.resolve = view;
+    }
+    t.depth = gpu->app_view[1];
+    return t;
+}
+
 void nk_gpu_end_frame(nk_gpu_t *gpu)
 {
     if (!gpu->frame_tex)
@@ -365,6 +484,7 @@ void nk_gpu_end_frame(nk_gpu_t *gpu)
 
 void nk_gpu_shutdown(nk_gpu_t *gpu)
 {
+    drop_app_targets(gpu);
     if (gpu->off_view) { wgpuTextureViewRelease(gpu->off_view); }
     if (gpu->off_tex) { wgpuTextureDestroy(gpu->off_tex); wgpuTextureRelease(gpu->off_tex); }
     if (gpu->queue) { wgpuQueueRelease(gpu->queue); }

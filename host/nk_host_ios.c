@@ -137,7 +137,7 @@ static void frame(host_t *h)
     update_safe_area(h);
     float dpr = SDL_GetWindowPixelDensity(h->win);
     float vw = h->gpu.width / dpr, vh = h->gpu.height / dpr;
-    nvg_wgpu_set_target(h->vg, v, h->gpu.width, h->gpu.height, clear);
+    nvg_wgpu_set_target(h->vg, v, h->gpu.width, h->gpu.height, h->app->draw ? NULL : clear);
     nvgBeginFrame(h->vg, vw, vh, dpr);
     /* The page fills the whole screen, like a web page with viewport-fit=cover; it pads itself
        using the insets from the "safearea" event, so its backgrounds run under the status bar and
@@ -146,6 +146,14 @@ static void frame(host_t *h)
     /* The time this frame will be seen, not the time it is being made: that varies, and motion would shake with it */
     double t = nk_frame_target > 0.0 ? nk_frame_target : (double)SDL_GetTicksNS() / 1e9;
     h->animating = h->app->frame && h->app->frame(&h->ag, dpr, t, h->app->user_data);
+    if (h->app->draw)
+    {
+        /* The app's own picture, which the page is then drawn over. */
+        nk_app_target_t target = nk_gpu_app_target(&h->gpu, v);
+        target.dpr = dpr;
+        target.t = t;
+        h->animating |= h->app->draw(&h->ag, &target, h->app->user_data);
+    }
     /* Scroll indicator fade (and nanokit's own momentum, unused on iOS: UIKit drives touch scrolling). */
     h->animating |= nk_tick(t);
     nk_text_ios_sync();     /* native editor follows the focused field (and scrolling) */
@@ -288,7 +296,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         }
     }
     if (SDL_getenv("NK_TRACE_FRAMES")) { g_trace_frames = true; }
-    nk_gpu_start(&h->gpu); /* adapter + device on a worker thread while SDL/UIKit set up the window */
+    nk_gpu_start(&h->gpu, h->app->gpu_want); /* adapter + device on a worker thread while SDL/UIKit set up the window */
     if (!SDL_Init(SDL_INIT_VIDEO))
     {
         SDL_Log("SDL_Init: %s", SDL_GetError());
@@ -304,7 +312,8 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
         return SDL_APP_FAILURE;
     }
     h->vg = nvg_wgpu_create(h->gpu.device, h->gpu.queue, h->gpu.format);
-    h->ag = (nk_app_gpu_t){ h->gpu.device, h->gpu.queue, h->vg };
+    h->ag = (nk_app_gpu_t){ .device = h->gpu.device, .queue = h->gpu.queue, .vg = h->vg, .adapter = h->gpu.adapter, .format = h->gpu.format };
+    nk_set_page_transparent(h->app->draw != NULL);
     if (!nk_init(h->vg, NULL, NULL)) return SDL_APP_FAILURE;
     nk_input_init(h->app, h->win, frame_clock());
     if (h->app->init) { h->app->init(h->app->user_data); }

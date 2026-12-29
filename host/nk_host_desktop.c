@@ -83,6 +83,21 @@ static host_t g_host;
 static double g_t[5];
 static double now_ms(void) { return (double)SDL_GetTicksNS() / 1e6; }
 
+/* The app's own picture, which the page is then drawn over. */
+static bool app_draw(const nk_app_def_t *app, const nk_app_gpu_t *ag, nk_gpu_t *gpu, WGPUTextureView v, float dpr, double t)
+{
+    if (!app->draw) { return false; }
+    nk_app_target_t target = nk_gpu_app_target(gpu, v);
+    target.dpr = dpr;
+    target.t = t;
+    return app->draw(ag, &target, app->user_data);
+}
+
+static nk_app_gpu_t app_gpu(const nk_gpu_t *gpu, NVGcontext *vg)
+{
+    return (nk_app_gpu_t){ .device = gpu->device, .queue = gpu->queue, .vg = vg, .adapter = gpu->adapter, .format = gpu->format };
+}
+
 static int frame(host_t *h, const char *shot)
 {
     double t0 = now_ms(), t1, t2, t3, t4;
@@ -96,11 +111,12 @@ static int frame(host_t *h, const char *shot)
     SDL_GetWindowSizeInPixels(h->win, &pw, &ph);
     if ((int)wgpuTextureGetWidth(h->gpu->frame_tex) != pw || (int)wgpuTextureGetHeight(h->gpu->frame_tex) != ph) { h->mismatches++; }
     float dpr = SDL_GetWindowPixelDensity(h->win);
-    nvg_wgpu_set_target(h->vg, v, h->gpu->width, h->gpu->height, clear);
+    nvg_wgpu_set_target(h->vg, v, h->gpu->width, h->gpu->height, h->app->draw ? NULL : clear);
     nvgBeginFrame(h->vg, h->gpu->width / dpr, h->gpu->height / dpr, dpr);
     nk_layout(h->gpu->width / dpr, h->gpu->height / dpr);
     double t = (double)SDL_GetTicksNS() / 1e9;
     h->animating = h->app->frame && h->app->frame(&h->ag, dpr, t, h->app->user_data);
+    h->animating |= app_draw(h->app, &h->ag, h->gpu, v, dpr, t);
     h->animating |= nk_tick(t);   /* scroll momentum, indicator fade */
     t2 = now_ms();
     nk_paint();
@@ -319,11 +335,12 @@ static double headless_render(nk_gpu_t *gpu, NVGcontext *vg, const nk_app_def_t 
 {
     const float clear[4] = { 1, 1, 1, 1 };
     WGPUTextureView v = nk_gpu_begin_frame(gpu);
-    nvg_wgpu_set_target(vg, v, w, h, clear);
+    nvg_wgpu_set_target(vg, v, w, h, app->draw ? NULL : clear);
     double t0 = now_ms();
     nvgBeginFrame(vg, (float)w, (float)h, 1.0f);
     nk_layout((float)w, (float)h);
     if (app->frame) { app->frame(ag, 1.0f, 0.7, app->user_data); }
+    app_draw(app, ag, gpu, v, 1.0f, 0.7);
     nk_paint();
     nvgEndFrame(vg);
     double t1 = now_ms();
@@ -339,9 +356,11 @@ static int run_headless(const nk_app_def_t *app, const char *out, int w, int h, 
 {
     double t_start = now_ms();
     static nk_gpu_t gpu;
-    if (!nk_gpu_init(&gpu, NULL, w, h)) { fprintf(stderr, "gpu init failed\n"); return 1; }
+    nk_gpu_start(&gpu, app->gpu_want);
+    if (!nk_gpu_attach(&gpu, NULL, w, h)) { fprintf(stderr, "gpu init failed\n"); return 1; }
     NVGcontext *vg = nvg_wgpu_create(gpu.device, gpu.queue, gpu.format);
-    nk_app_gpu_t ag = { gpu.device, gpu.queue, vg };
+    nk_app_gpu_t ag = app_gpu(&gpu, vg);
+    nk_set_page_transparent(app->draw != NULL);
     if (!nk_init(vg, NULL, NULL)) { fprintf(stderr, "font load failed\n"); return 1; }
     /* nk_app_post works headless too: posts queue as SDL events and run during --wait. */
     if (SDL_InitSubSystem(SDL_INIT_EVENTS)) { nk_post_init(); }
@@ -466,17 +485,19 @@ int main(int argc, char **argv)
     if (headless) { return run_headless(app, headless, sw, sh, page, cx, cy, cd, ck, cs, nclick); }
     nk_trace("main entered");
     static nk_gpu_t gpu;
-    nk_gpu_start(&gpu); /* adapter + device (~200 ms) init on a worker thread while we set up the window */
+    nk_gpu_start(&gpu, app->gpu_want); /* adapter + device (~200 ms) init on a worker thread while we set up the window */
     SDL_SetHint(SDL_HINT_WINDOWS_ERASE_BACKGROUND_MODE, "2"); /* strip revealed while growing is black, not white */
     if (!SDL_Init(SDL_INIT_VIDEO)) { return 1; }
     nk_post_init();
     nk_trace("sdl init");
+    gpu.readback = shot != NULL;
     SDL_Window *win = nk_window_create(app->title ? app->title : "nanokit", win_w, win_h);
     if (!win || !nk_gpu_attach(&gpu, win, 0, 0)) { fprintf(stderr, "gpu init failed\n"); return 1; }
     nk_trace("gpu ready");
     host_t *h = &g_host;
     *h = (host_t){ .win = win, .gpu = &gpu, .vg = nvg_wgpu_create(gpu.device, gpu.queue, gpu.format), .app = app };
-    h->ag = (nk_app_gpu_t){ gpu.device, gpu.queue, h->vg };
+    h->ag = app_gpu(&gpu, h->vg);
+    nk_set_page_transparent(app->draw != NULL);
     if (!nk_init(h->vg, NULL, NULL)) { return 1; }
     nk_trace("nvg created");
     nk_input_init(app, win, 0.0);

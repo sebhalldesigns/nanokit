@@ -158,6 +158,7 @@ typedef struct
     WGPUTextureView target;
     int target_w, target_h;
     float clear[4];
+    bool keep;                  /* draw over what the target has */
     float view_w, view_h;
 
     NVGvertex *verts; int nverts, cverts;
@@ -650,7 +651,7 @@ static void cb_flush(void *uptr)
         WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g->device, NULL);
         WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
         ca.view = g->target;
-        ca.loadOp = WGPULoadOp_Clear;
+        ca.loadOp = g->keep ? WGPULoadOp_Load : WGPULoadOp_Clear;
         ca.storeOp = WGPUStoreOp_Store;
         ca.clearValue.r = g->clear[0]; ca.clearValue.g = g->clear[1];
         ca.clearValue.b = g->clear[2]; ca.clearValue.a = g->clear[3];
@@ -939,6 +940,7 @@ void nvg_wgpu_set_target(NVGcontext *ctx, WGPUTextureView view, int width, int h
     g->target = view;
     g->target_w = width;
     g->target_h = height;
+    g->keep = !clear_rgba;
     for (int i = 0; i < 4; i++)
     {
         g->clear[i] = clear_rgba ? clear_rgba[i] : 0.0f;

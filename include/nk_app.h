@@ -36,8 +36,10 @@ extern "C" {
 
 #ifdef __EMSCRIPTEN__
 /* The browser owns the GPU on the web; the GPU hooks never run there. */
+typedef void *WGPUAdapter;
 typedef void *WGPUDevice;
 typedef void *WGPUQueue;
+typedef int WGPUTextureFormat;
 #endif
 
 /* What the desktop host hands to the GPU hooks. */
@@ -46,7 +48,38 @@ typedef struct nk_app_gpu_t
     WGPUDevice device;
     WGPUQueue queue;
     NVGcontext *vg;
+    WGPUAdapter adapter;
+    WGPUTextureFormat format;   /* of the window (never sRGB: colours are written as CSS has them) */
 } nk_app_gpu_t;
+
+typedef struct nk_gpu_want_t nk_gpu_want_t;
+typedef struct nk_app_target_t nk_app_target_t;
+#ifndef __EMSCRIPTEN__
+/* What an app wants of the GPU beyond the WebGPU defaults. Nothing here is a requirement: see what came of it in
+   gpu_init, with wgpuDeviceHasFeature and wgpuDeviceGetLimits. */
+struct nk_gpu_want_t
+{
+    const WGPUFeatureName *features;    /* those the GPU has are turned on (wgpu.h's native ones too) */
+    int feature_count;
+    /* 0 = leave at the default; otherwise raised to this, or as far as the GPU goes (min...Alignment: lowered).
+       nextInChain may be a WGPUNativeLimits, treated the same. */
+    WGPULimits limits;
+    /* For the draw hook, kept at the window's size: */
+    WGPUTextureFormat depth_format;     /* a depth buffer; 0 = none */
+    int samples;                        /* 4 = multisampled; 0 or 1 = not */
+};
+
+/* Where the draw hook draws: the window itself. */
+struct nk_app_target_t
+{
+    WGPUTextureView color;      /* attach this: the window, or with samples > 1 the multisampled buffer */
+    WGPUTextureView resolve;    /* samples > 1: the window (resolveTarget of the last pass on color); else NULL */
+    WGPUTextureView depth;      /* depth_format's buffer, or NULL */
+    int width, height;          /* device pixels */
+    float dpr;                  /* device pixels per page unit */
+    double t;                   /* seconds, as the frame hook's */
+};
+#endif
 
 /* ---- Input for apps that draw their own content. Positions and distances are in page units, as nk_canvas_rect;
    t is in seconds on the clock of the frame hook. Pointers are valid during the call only. ---- */
@@ -149,6 +182,9 @@ typedef struct nk_app_def_t
     /* Register JS commands (nk_js_register) and start the app's core. Desktop and web. */
     void (*init)(void *user_data);
 
+    /* Desktop and iOS: device features and limits, depth buffer and multisampling (NULL = the defaults). */
+    const nk_gpu_want_t *gpu_want;
+
     /* Desktop: once the GPU is up, before the page loads. */
     void (*gpu_init)(const nk_app_gpu_t *gpu, void *user_data);
 
@@ -156,6 +192,13 @@ typedef struct nk_app_def_t
        (nk_canvas_rect / nk_canvas_set_image). dpr = device pixels per page unit, t = seconds.
        Return true to keep animating (the host then renders continuously). */
     bool (*frame)(const nk_app_gpu_t *gpu, float dpr, double t, void *user_data);
+
+    /* Desktop and iOS: each frame, draw straight into the window, under the page. Submit any passes of your own; the
+       last ones must leave the whole window (target->resolve, else target->color) drawn, as nothing clears it. nanokit
+       then draws the page over it, transparent wherever html, body and the elements have no background. No texture in
+       between, no copy. Return true to keep animating: one frame per display refresh, up to 120 Hz; false draws the
+       next one when something changes or on nk_app_redraw. */
+    bool (*draw)(const nk_app_gpu_t *gpu, const nk_app_target_t *target, void *user_data);
 
     /* Desktop: a left-button drag that started inside a <canvas>; dx, dy in page units. */
     void (*canvas_drag)(const char *canvas_id, float dx, float dy, void *user_data);

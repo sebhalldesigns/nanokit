@@ -198,6 +198,9 @@ typedef struct
 } nk_element_rect_t;
 bool nk_element_rect(const char *id, nk_element_rect_t *out);
 
+/* The host draws the page over something else (nk_app_def_t.draw): what the page leaves transparent has to stay so. */
+void nk_set_page_transparent(bool on);
+
 /* Issue NanoVG drawing calls for the laid-out page. Call between nvgBeginFrame/EndFrame. */
 void nk_paint(void);
 

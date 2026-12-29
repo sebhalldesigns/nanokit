@@ -81,6 +81,7 @@ static int g_font[FAM_COUNT][WGT_COUNT];
 
 static struct { nk_node_t node; int image; } g_canvas[8];
 static int g_ncanvas;
+static bool g_transparent;      /* nk_set_page_transparent */
 
 static nk_dom_t g_dom;
 static nk_sheet_t g_sheet;
@@ -1332,19 +1333,22 @@ static void paint_box_inner(YGNodeRef y, float ox, float oy)
         {
             /* NanoVG can only clip to rectangles. Paint the area outside the rounded corners with the
                backdrop colour (nearest opaque ancestor background) so children don't poke out, then
-               redraw the border over the result. */
-            uint32_t back = 0xFFFFFFFF;
+               redraw the border over the result. Over the host's own drawing there is no such colour: they do. */
+            uint32_t back = g_transparent ? 0 : 0xFFFFFFFF;
             for (nk_node_t a = g_dom.nodes[b->owner].parent; a != NK_NODE_NONE; a = g_dom.nodes[a].parent)
             {
                 const nk_css_value_t *ab = &g_style[a].v[NK_PROP_BACKGROUND_COLOR];
                 if (ab->unit == NK_UNIT_COLOR && (ab->rgba & 255) == 255) { back = ab->rgba; break; }
             }
-            nvgBeginPath(g_vg);
-            nvgRect(g_vg, x - 1.0f, yy - 1.0f, w + 2.0f, h + 2.0f);
-            nvgRoundedRect(g_vg, x, yy, w, h, r);
-            nvgPathWinding(g_vg, NVG_HOLE);
-            nvgFillColor(g_vg, color_of(back));
-            nvgFill(g_vg);
+            if (back)
+            {
+                nvgBeginPath(g_vg);
+                nvgRect(g_vg, x - 1.0f, yy - 1.0f, w + 2.0f, h + 2.0f);
+                nvgRoundedRect(g_vg, x, yy, w, h, r);
+                nvgPathWinding(g_vg, NVG_HOLE);
+                nvgFillColor(g_vg, color_of(back));
+                nvgFill(g_vg);
+            }
             if (bt > 0 && bt == br && br == bb && bb == bl)
             {
                 nvgBeginPath(g_vg);
@@ -1544,6 +1548,11 @@ static nk_node_t action_node(nk_node_t n)
         }
     }
     return NK_NODE_NONE;
+}
+
+void nk_set_page_transparent(bool on)
+{
+    g_transparent = on;
 }
 
 bool nk_has_action(const char *action)

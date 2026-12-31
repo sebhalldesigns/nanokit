@@ -137,6 +137,7 @@ static void update_safe_area(host_t *h)
 }
 
 extern double nk_frame_target;  /* SDL_sysmain_callbacks.m */
+extern void nk_frame_rate(float fps);
 
 static bool g_trace_frames;    /* env NK_TRACE_FRAMES=1: log each frame's cost */
 
@@ -254,7 +255,11 @@ void nk_host_request_redraw(void)
 }
 
 /* UIKit's display link paces the frames, and the app always fills the screen. */
-bool nk_app_set_present(const nk_present_t *present) { return present->mode == NK_PRESENT_VSYNC; }
+bool nk_app_set_present(const nk_present_t *present)
+{
+    nk_frame_rate(present->max_fps);
+    return present->mode == NK_PRESENT_VSYNC;
+}
 bool nk_app_can_present(nk_present_mode_t mode) { return mode == NK_PRESENT_VSYNC; }
 void nk_app_set_fullscreen(bool on) { (void)on; }
 bool nk_app_is_fullscreen(void) { return true; }

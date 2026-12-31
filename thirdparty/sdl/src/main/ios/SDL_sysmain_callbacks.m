@@ -36,6 +36,7 @@
 @end
 
 double nk_frame_target;
+void nk_frame_rate(float fps);      // nanokit: nk_app_set_present
 
 static SDLIosMainCallbacksDisplayLink *globalDisplayLink;
 
@@ -77,6 +78,23 @@ static SDLIosMainCallbacksDisplayLink *globalDisplayLink;
     }
 }
 @end
+
+// nanokit: so many frames a second, evenly; 0: as many as the display shows
+void nk_frame_rate(float fps)
+{
+    if (!globalDisplayLink) { return; }
+    if (@available(iOS 15.0, tvOS 15.0, *)) {
+        const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+        const float most = mode && mode->refresh_rate > 0.0f ? mode->refresh_rate : 60.0f;
+        if (fps > 0.0f && fps < most) {
+            globalDisplayLink.displayLink.preferredFrameRateRange = CAFrameRateRangeMake(fps, fps, fps);
+        } else if (most > 60.0f) {
+            globalDisplayLink.displayLink.preferredFrameRateRange = CAFrameRateRangeMake(most * 2.0f / 3.0f, most, most);
+        } else {
+            globalDisplayLink.displayLink.preferredFrameRateRange = CAFrameRateRangeDefault;
+        }
+    }
+}
 
 // SDL_RunApp will land in UIApplicationMain, which calls SDL_main from postFinishLaunch, which calls this.
 // When we return from here, we're living in the RunLoop, and a CADisplayLink is firing regularly for us.

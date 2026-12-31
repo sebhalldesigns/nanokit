@@ -271,7 +271,7 @@ void nk_app_redraw(void);
 bool nk_app_capture_mouse(bool on);
 
 /* UI thread, from gpu_init on, at any time (a vsync setting, a frame limit). False if the display can't do the mode: it
-   is vsync then. iOS: always vsync, and only the mode counts. */
+   is vsync then. iOS: always vsync; the mode and max_fps count. */
 bool nk_app_set_present(const nk_present_t *present);
 bool nk_app_can_present(nk_present_mode_t mode);
 
